@@ -1,0 +1,28 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Fullban SEQTRAK probe</title>
+<style>body{background:#0b1016;color:#cfe;font:14px/1.5 Consolas,monospace;padding:20px}button{font:16px sans-serif;padding:10px 18px;margin:0 8px 12px 0;background:#2d8cf0;color:#fff;border:0;border-radius:6px}pre{background:#05080c;padding:12px;border-radius:6px;white-space:pre-wrap}</style></head><body>
+<h2 style="font-family:sans-serif">Fullban SEQTRAK probe (USB)</h2>
+<p style="font-family:sans-serif">Plug the SEQTRAK in by USB, close every other app that uses it, then press RUN. Screenshot the result.</p>
+<button id="go">RUN</button><pre id="log"></pre>
+<script>
+const log = s => { document.getElementById('log').textContent += s + '\n'; };
+const hx = a => Array.from(a).map(b => b.toString(16).padStart(2, '0')).join(' ');
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+document.getElementById('go').onclick = async () => {
+  document.getElementById('log').textContent = '';
+  let acc; try { acc = await navigator.requestMIDIAccess({ sysex: true }); } catch (e) { log('MIDI refused: ' + e.message); return; }
+  const ins = [...acc.inputs.values()], outs = [...acc.outputs.values()];
+  log('inputs:  ' + ins.map(p => p.name).join(' | ')); log('outputs: ' + outs.map(p => p.name).join(' | '));
+  const i = ins.find(p => /seqtrak/i.test(p.name)), o = outs.find(p => /seqtrak/i.test(p.name));
+  if (!i || !o) { log('No SEQTRAK port found'); return; }
+  let got = 0; const t0 = performance.now();
+  i.onmidimessage = e => { const d = e.data; if (d[0] === 0xF8 || d[0] === 0xFE) return; got++; log(((performance.now() - t0) / 1000).toFixed(2).padStart(6) + '  IN  ' + hx(d)); };
+  const send = (a, note) => { log(((performance.now() - t0) / 1000).toFixed(2).padStart(6) + '  OUT ' + hx(a) + (note ? '   <- ' + note : '')); o.send(a); };
+  log('\n-- universal identity request'); send([0xF0, 0x7E, 0x7F, 0x06, 0x01, 0xF7]); await sleep(800);
+  log('\n-- "which track" request with every device number 0-F');
+  for (let n = 0; n < 16; n++) { send([0xF0, 0x43, 0x30 | n, 0x7F, 0x1C, 0x0C, 0x01, 0x10, 0x27, 0xF7], 'device ' + (n + 1)); await sleep(250); }
+  await sleep(800);
+  log('\n-- tempo request (device 1)'); send([0xF0, 0x43, 0x30, 0x7F, 0x1C, 0x0C, 0x30, 0x40, 0x76, 0xF7]); await sleep(800);
+  log('\n-- sound name track 1 (device 1)'); send([0xF0, 0x43, 0x30, 0x7F, 0x1C, 0x0C, 0x01, 0x10, 0x35, 0xF7]); await sleep(1000);
+  log('\nDONE - messages received: ' + got + '. Now press a track button on the SEQTRAK and turn a knob; anything it sends shows below.');
+};
+</script></body></html>
