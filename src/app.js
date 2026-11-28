@@ -1,5 +1,5 @@
 /* ============================================
-   FULLBAN SEQ-TRAK — Main App v9n
+   FULLBAN SEQ-TRAK — Main App v9o
    MAIN MIX (mixer + sound), LAUNCH + SEQ (clips, 64 pads, chords, piano roll), DX, FX, M-ONE
    ============================================ */
 
@@ -180,6 +180,16 @@
       w.setValue(w._rdKey === key && w._rdConv && data ? w._rdConv(data) : value);
     });
     return true;
+  }
+  // v9o: a fast fader sweep sends ~128 values; keep only the newest per control and draw once per frame
+  const pendingIn = new Map(); let inFrame = 0;
+  function applyIncomingSoon(key, value, data) {
+    pendingIn.set(key, [value, data]);
+    if (!inFrame) inFrame = requestAnimationFrame(() => {
+      inFrame = 0;
+      const all = [...pendingIn]; pendingIn.clear();
+      all.forEach(([k, [v, d]]) => applyIncoming(k, v, d));
+    });
   }
   ['pointerdown', 'pointermove', 'wheel'].forEach(ev => document.addEventListener(ev, e => {
     const w = e.target && e.target.closest && e.target.closest('.knob-wrap, .fb-fader');
@@ -1053,7 +1063,9 @@
   function makePads(onTap) {
     const p = seqTrack, tk = SEQTRAK.TRACKS[p];
     const grid = document.createElement('div'); grid.className = 'pad64';
-    for (let s = 0; s < 128; s++) {
+    const rows = Math.max(4, Math.ceil(seqLen / 16));                    // v9o: 64 pads, 128 only at 128 steps
+    grid.style.setProperty('--rows', rows);
+    for (let s = 0; s < rows * 16; s++) {
       const btn = document.createElement('button');
       btn.className = 'seq-step' + (s % 4 === 0 ? ' beat-start' : '') + (s % 16 === 0 ? ' bar-start' : '') + (s >= seqLen ? ' off' : '');
       btn.dataset.step = s;
@@ -1591,6 +1603,7 @@
       const n = parseInt(btn.dataset.len);
       seqLen = n;
       document.querySelectorAll('.len-btn').forEach(b => b.classList.toggle('active', b === btn));
+      renderSeq();
       // set this track's current pattern length on the unit (30 5p 16+2n, 2 bytes)
       MIDIManager.send(SEQTRAK.buildParamData(SEQTRAK.PATTERN_STEPS(seqTrack, patSel[seqTrack]), [(n >> 7) & 0x7F, n & 0x7F]));
       readSteps();
@@ -1638,8 +1651,11 @@
   const muted = new Array(11).fill(false);
   let soloPart = -1;
   function setMute(p, on) {
-    muted[p] = on;
     MIDIManager.sendCC(p, 23, on ? 127 : 0);
+    showMute(p, on);
+  }
+  function showMute(p, on) {                         // v9o: also used when a mute arrives from outside (e.g. a Launchkey)
+    muted[p] = on;
     const sm = stripsEl.querySelector(`.strip[data-track="${p}"] .strip-m`); if (sm) sm.classList.toggle('on', on);
     document.querySelectorAll(`.lr-m[data-track="${p}"]`).forEach(lm => lm.classList.toggle('on', on));
   }
@@ -2257,12 +2273,15 @@
       if (pc.addr[0] === 0x30 && pc.addr[2] === 0x00 && pc.addr[1] >= 0x41 && pc.addr[1] <= 0x45 && pc.data.length >= 2) {
         setTypeName(pc.key, SEQTRAK.fxTypeName(pc.data[0], pc.data[1]));
       }
-      if (pc.data.length) applyIncoming(pc.key, pc.value, pc.data);
+      if (pc.data.length) applyIncomingSoon(pc.key, pc.value, pc.data);
       return;
     }
     if (window.__fbVizIn) window.__fbVizIn(data);                        // VISUALS page (viz.js)
     const st = data[0] & 0xF0, ch = data[0] & 0x0F;
-    if (st === 0xB0) applyIncoming(`cc:${ch}:${data[1]}`, data[2]);
+    if (st === 0xB0) {
+      if (data[1] === 23 && ch < 11) { showMute(ch, data[2] >= 64); return; }
+      applyIncomingSoon(`cc:${ch}:${data[1]}`, data[2]);
+    }
     else if (st === 0xC0 && ch < 11) onSoundChanged(ch);                 // unit changed sound: follow it
     else if (data[0] === 0xFA) { playStep = 0; clkCount = 0; setPlaying(true); }
     else if (data[0] === 0xFB) { if (playStep < 0) playStep = 0; setPlaying(true); }

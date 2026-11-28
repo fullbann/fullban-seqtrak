@@ -1150,3 +1150,13 @@ button { touch-action: manipulation; }
 .cg-scan { display: flex; align-items: center; gap: 10px; padding-top: 2px; }
 .cg-scan-btn { border-radius: 7px; border: 1px solid #2d8cf0; background: #111a26; color: #9fd0ff; font-size: 10px; font-weight: 900; letter-spacing: .08em; padding: 5px 10px; cursor: pointer; }
 #clip-scan-msg { font-size: 11px; color: #8fa3b8; }
+
+/* ===== v9o: step pads share the space evenly (no overlap at any size); 64 pads, 128 at 128 steps ===== */
+.pad64 { grid-template-rows: repeat(var(--rows, 4), minmax(0, 1fr)); min-height: calc(var(--rows, 4) * 34px + (var(--rows, 4) - 1) * 4px); }
+.pad64 .seq-step { aspect-ratio: auto; height: auto; min-height: 0; }
+@media (pointer: coarse) { .pad64 .seq-step { min-height: 0; } }
+/* credit line (Settings) */
+.fb-credit { margin: 14px 0 4px; text-align: center; font-size: 12px; letter-spacing: .5px; color: #9aa7b6; }
+.fb-credit b { font-weight: 800; }
+.fb-credit .c-fb { color: var(--fb-blue); }
+.fb-credit .c-cl { color: #d97757; }
