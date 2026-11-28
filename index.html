@@ -1213,6 +1213,19 @@ button { touch-action: manipulation; }
 .la-opts .la-m1 { border-color: #d4af37; }
 .la-opts .la-m1 b { color: #ffe48a; }
 .la-note { margin-top: 10px; font-size: 11px; color: #8fa2b6; }
+/* v9p: every strip shows its type; tracks 1-7 open the change menu */
+.strip-panrow { display: flex; align-items: center; justify-content: center; width: 100%; flex-shrink: 0; }
+.strip-panrow .strip-pan { width: auto; }
+.strip-type { width: calc(100% - 4px); flex-shrink: 0; font-size: 8px; font-weight: 900; letter-spacing: .6px; color: #6f8094; text-align: center; padding: 3px 0; border-radius: 4px; border: 1px solid transparent; background: none; white-space: nowrap; overflow: hidden; }
+.strip-type.can { border-color: #2a3646; background: #0d131b; color: #b8c6d4; cursor: pointer; }
+.strip-type.can:hover { color: #fff; border-color: var(--kc); }
+.type-menu button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.type-menu button small { margin-left: 0; }
+.type-menu button.cur { opacity: .55; }
+.type-menu button.sure { background: #1f4a7a; color: #fff; }
+.type-menu .tm-warn { font-size: 10px; color: #e0a040; padding: 6px 10px 4px; }
+@media (pointer: coarse) { .strip-type { padding: 5px 0; font-size: 9px; } }
+.strip-type:not(.can) { visibility: hidden; }
 
 </style>
 </head>
@@ -3086,6 +3099,38 @@ const MIDIManager = (() => {
     const i = ((k < 0 ? (d > 0 ? -1 : 0) : k) + d + 100) % 100;
     setM1Target(p); loadM1(M1_SOUNDS.getById(i));
   }
+  // ---- v9p: change a drum track's type from its mixer strip (01 33 00 part type; wire 1 DRUM, 2 SYNTH, 3 DRUM KIT).
+  // DRUM and SYNTH verified on hardware (seqtrak-docs 13); DRUM KIT from the official app. It wipes that track's pattern. ----
+  let typeMenuEl = null;
+  function closeTypeMenu() { if (typeMenuEl) { typeMenuEl.remove(); typeMenuEl = null; } }
+  document.addEventListener('pointerdown', e => { if (typeMenuEl && !typeMenuEl.contains(e.target)) closeTypeMenu(); }, true);
+  function openTypeMenu(anchor, p) {
+    closeTypeMenu();
+    const m = document.createElement('div'); m.className = 'clip-menu type-menu';
+    const opts = [[1, 'DRUM', 'one drum sound'], [3, 'DRUM KIT', '7 drum sounds on one track'], [2, 'SYNTH', 'play notes - AWM2 or M1']];
+    m.innerHTML = `<div class="cm-t">TRACK ${p + 1} \u00b7 CHANGE TO</div>` +
+      opts.map(([t, n, d]) => `<button data-t="${t}"${trackType[p] === t ? ' class="cur" disabled' : ''}>${trackType[p] === t ? '\u2713 ' : ''}${n} <small>${d}</small></button>`).join('') +
+      `<div class="tm-warn">Changing wipes this track's pattern.</div>`;
+    document.body.appendChild(m);
+    const r = anchor.getBoundingClientRect(), mw = m.offsetWidth, mh = m.offsetHeight;
+    m.style.left = Math.max(6, Math.min(innerWidth - mw - 6, r.left + r.width / 2 - mw / 2)) + 'px';
+    m.style.top = (r.bottom + mh + 6 < innerHeight ? r.bottom + 4 : Math.max(6, r.top - mh - 4)) + 'px';
+    typeMenuEl = m;
+    m.querySelectorAll('button[data-t]').forEach(b => b.onclick = () => {
+      const t = +b.dataset.t;
+      if (!MIDIManager.isConnected()) { b.innerHTML = 'Connect the SEQTRAK first'; return; }
+      if (playing) { b.innerHTML = 'Stop playback first'; return; }
+      if (!b.classList.contains('sure')) {
+        m.querySelectorAll('button.sure').forEach(x => { x.classList.remove('sure'); });
+        b.classList.add('sure'); b.innerHTML = `TAP AGAIN: make it ${opts.find(o => o[0] === t)[1]}`; return;
+      }
+      MIDIManager.send(SEQTRAK.buildParamData([0x01, 0x33, 0x00], [p, t]));
+      clipHas[p].fill(null); steps[p].fill(null); rollEvents[p] = null;
+      closeTypeMenu();
+      setTimeout(() => readTypes(true), 900);                   // the unit acknowledges in under 3 s; read the types back
+    });
+  }
+  function stripTypeText(p) { return ({ 1: 'DRUM', 2: 'SYNTH', 3: 'KIT', 4: 'DX', 5: 'SAMPLER' }[trackType[p]] || '') + (p < 7 ? ' \u25be' : ''); }
   function askLib(p) {
     document.querySelectorAll('.lib-ask').forEach(e => e.remove());
     const m = document.createElement('div'); m.className = 'lib-ask';
@@ -3274,7 +3319,8 @@ const MIDIManager = (() => {
     s.innerHTML = `<button class="strip-name">${trackShort(p)}</button><div class="strip-snd" title=""></div>`;
     const pan = pk(SEQTRAK.P.pan(p), tk.color, { size: 'sm', label: 'PAN' });
     pan.classList.add('strip-pan');                    // v9p: small pan knob with its value beside it -> taller fader
-    s.appendChild(pan);
+    const panRow = document.createElement('div'); panRow.className = 'strip-panrow';
+    panRow.appendChild(pan); s.appendChild(panRow);
     const volDef = SEQTRAK.P.volume(p);
     const fader = reg(volDef, Fader(volDef, tk.color, v => sendDef(volDef, v)));
     const readout = document.createElement('div');
@@ -3296,6 +3342,12 @@ const MIDIManager = (() => {
     btns.append(mute, solo);
     s.appendChild(btns);
     s.querySelector('.strip-name').addEventListener('click', () => selectTrack(p));
+    {                                                         // v9p: every strip shows its type; drum tracks 1-7 can change it
+      const tb = document.createElement(p < 7 ? 'button' : 'div'); tb.className = 'strip-type' + (p < 7 ? ' can' : '');
+      tb.dataset.track = p; tb.textContent = stripTypeText(p);
+      if (p < 7) { tb.title = 'Change this track: drum, drum kit or synth'; tb.onclick = e => { e.stopPropagation(); openTypeMenu(tb, p); }; }
+      s.insertBefore(tb, panRow);
+    }
     stripsEl.appendChild(s);
   });
 
@@ -3653,6 +3705,7 @@ const MIDIManager = (() => {
     if (s) { s.textContent = name; s.title = name; }
     if (p === selTrack) showSoundName();
     if (p === m1Target && typeof m1LoadedName !== 'undefined' && name) m1LoadedName.textContent = name;
+    try { syncM1Pick(p); } catch (e) {}                      // v9q: a sound picked on the unit shows on the M-ONE grid too
     return name;
   }
   function showSoundName() {
@@ -3661,6 +3714,19 @@ const MIDIManager = (() => {
   }
   // the unit changed sound on part p: read the new name and the new sound's knobs
   let pcTimers = {};
+  // v9q: the SEQTRAK doesn't always tell us when its sound knob picks a new sound (drums and synths over Bluetooth),
+  // so every 1.2 s ask the selected track's sound number - one tiny message - and follow it when it moved.
+  let soundPollBusy = false;
+  setInterval(async () => {
+    if (soundPollBusy || editsHold || document.hidden || !MIDIManager.isConnected() || typeof scanning !== 'undefined' && scanning) return;
+    soundPollBusy = true;
+    try {
+      const p = selTrack, was = curSound[p];
+      const d = await askRetry(SEQTRAK.CURRENT_SOUND(p), 400, 1);
+      if (d && d.length >= 2) { const n = (d[0] << 7) | d[1]; if (was != null && n !== was) soundLoaded(p); else if (was == null) curSound[p] = n; }
+    } catch (e) {}
+    soundPollBusy = false;
+  }, 1200);
   function onSoundChanged(p) {
     clearTimeout(pcTimers[p]);
     pcTimers[p] = setTimeout(() => soundLoaded(p), 220);
@@ -4865,7 +4931,7 @@ const MIDIManager = (() => {
     placeM1Reset();
     m1TargetHooks.forEach(fn => fn());
   }
-  trackSelHooks.push(p => setM1Target(p));
+  trackSelHooks.push(p => { setM1Target(p); try { syncM1Pick(m1Target); } catch (e) {} });
   buildM1Targets();
 
   // ---- PLAY sub-page ----
@@ -4991,6 +5057,25 @@ const MIDIManager = (() => {
       b.onclick = () => { pCat = cat; pPage = 0; buildPresetCats(); renderPresetGrid(); };
       pCats.appendChild(b);
     });
+  }
+  // v9q: whatever M1 sound the target track now holds (picked on the unit, the app or the Launchkey) is the lit tile
+  function syncM1Pick(p) {
+    if (p !== m1Target) return;
+    const k = nameKey(soundNames[p]);
+    const snd = k ? M1_SOUNDS.SOUNDS.find(x => nameKey(x.name) === k) : null;
+    if (snd) { trackLib[p] = 'm1'; try { localStorage.setItem(LIB_KEY, JSON.stringify(trackLib)); } catch (e) {} }
+    const id = snd ? snd.id : null;
+    if (id === m1Loaded && (id === null || id === m1PresetIdx)) return;
+    m1Loaded = id;
+    if (snd) {
+      m1PresetIdx = id;
+      const list = M1_SOUNDS.getByCategory(pCat), at = list.findIndex(x => x.id === id);
+      if (at < 0) { pCat = 'ALL'; if (typeof buildPresetCats === 'function') buildPresetCats(); }
+      const l2 = M1_SOUNDS.getByCategory(pCat), at2 = l2.findIndex(x => x.id === id);
+      if (at2 >= 0) pPage = Math.floor(at2 / PER_PAGE);
+      if (typeof updatePresetDisplay === 'function') updatePresetDisplay();
+    }
+    renderPresetGrid();
   }
   function renderPresetGrid() {
     const list = M1_SOUNDS.getByCategory(pCat);
@@ -5239,7 +5324,7 @@ const MIDIManager = (() => {
 
   // ---- keep every label in step with what each track is ----
   onTracks(() => {
-    stripsEl.querySelectorAll('.strip[data-track]').forEach(s => { const p = +s.dataset.track; s.querySelector('.strip-name').textContent = trackShort(p); });
+    stripsEl.querySelectorAll('.strip[data-track]').forEach(s => { const p = +s.dataset.track; s.querySelector('.strip-name').textContent = trackShort(p); const t = s.querySelector('.strip-type'); if (t) t.textContent = stripTypeText(p); });
     document.querySelectorAll('.track-chip[data-track]').forEach(c => { const p = +c.dataset.track; c.textContent = trackShort(p); c.title = soundNames[p] || ''; });
     buildSound(selTrack);
     buildM1Targets();
@@ -5270,6 +5355,10 @@ const MIDIManager = (() => {
       if (w && w.length) { w.shift()(pc.data); }
       else if (pc.addr[0] === 0x01 && (pc.addr[1] & 0xF0) === 0x10 && pc.addr[2] === 0x35) setSoundName(pc.addr[1] & 0x0F, SEQTRAK.decodeName(pc.data));
       else if (pc.addr[0] === 0x01 && (pc.addr[1] & 0xF0) === 0x10 && pc.addr[2] === 0x3C && pc.data.length) setTrackType(pc.addr[1] & 0x0F, pc.data[0]);
+      else if (pc.addr[0] === 0x01 && (pc.addr[1] & 0xF0) === 0x10 && pc.addr[2] === 0x33 && pc.data.length >= 2) {   // v9q: unit says a track's sound number changed
+        const p = pc.addr[1] & 0x0F, n = (pc.data[0] << 7) | pc.data[1];
+        if (p < 11 && n !== curSound[p]) onSoundChanged(p);
+      }
       else if (pc.addr[0] === 0x01 && pc.addr[1] === 0x33 && pc.addr[2] === 0x01) setTimeout(() => readTypes(true), 300);   // a drum track was re-typed
       else if (pc.addr[0] === 0x70 && (pc.addr[1] & 0xF0) === 0x40) {
         const p = pc.addr[1] & 0x0F, st = pc.addr[2], d = pc.data;
