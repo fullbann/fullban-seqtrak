@@ -3124,10 +3124,23 @@ const MIDIManager = (() => {
         m.querySelectorAll('button.sure').forEach(x => { x.classList.remove('sure'); });
         b.classList.add('sure'); b.innerHTML = `TAP AGAIN: make it ${opts.find(o => o[0] === t)[1]}`; return;
       }
+      m.querySelectorAll('button[data-t]').forEach(x => x.disabled = true);
+      b.innerHTML = 'Changing... (up to 5 s)';
+      const ack = waitKey('sx:013301', 6000);
       MIDIManager.send(SEQTRAK.buildParamData([0x01, 0x33, 0x00], [p, t]));
-      clipHas[p].fill(null); steps[p].fill(null); rollEvents[p] = null;
-      closeTypeMenu();
-      setTimeout(() => readTypes(true), 900);                   // the unit acknowledges in under 3 s; read the types back
+      ack.then(async d => {
+        const code = d && d.length >= 2 ? d[1] : null;
+        if (code === 0) {
+          clipHas[p].fill(null); steps[p].fill(null); rollEvents[p] = null;
+          b.innerHTML = 'Done'; setTimeout(closeTypeMenu, 500);
+          await readTypes(true);
+        } else {
+          b.innerHTML = code == null ? 'No answer from the SEQTRAK - is it on SEQTRAK OS 2.0?' : `The SEQTRAK said no (code ${code}) - stop playback and try again`;
+          m.querySelectorAll('button[data-t]').forEach(x => x.disabled = x.classList.contains('cur'));
+          b.classList.remove('sure');
+          await readTypes(true);
+        }
+      });
     });
   }
   function stripTypeText(p) { return ({ 1: 'DRUM', 2: 'SYNTH', 3: 'KIT', 4: 'DX', 5: 'SAMPLER' }[trackType[p]] || '') + (p < 7 ? ' \u25be' : ''); }
@@ -3687,6 +3700,14 @@ const MIDIManager = (() => {
       MIDIManager.send(SEQTRAK.buildRequest(addr));
     });
   }
+  function waitKey(key, ms) {           // v9r: wait for a message the unit sends by itself (no request)
+    return new Promise(res => {
+      const list = waiters.get(key) || [];
+      const done = d => { clearTimeout(t); res(d); };
+      const t = setTimeout(() => { const l = waiters.get(key) || []; const i = l.indexOf(done); if (i >= 0) l.splice(i, 1); res(null); }, ms);
+      list.push(done); waiters.set(key, list);
+    });
+  }
   async function askRetry(addr, ms, tries) {
     for (let i = 0; i < (tries || 2); i++) { const d = await ask(addr, ms); if (d) return d; }
     return null;
@@ -3716,17 +3737,19 @@ const MIDIManager = (() => {
   let pcTimers = {};
   // v9q: the SEQTRAK doesn't always tell us when its sound knob picks a new sound (drums and synths over Bluetooth),
   // so every 1.2 s ask the selected track's sound number - one tiny message - and follow it when it moved.
-  let soundPollBusy = false;
+  let soundPollBusy = false;   // v9r: also follows the track picked on the unit
   setInterval(async () => {
     if (soundPollBusy || editsHold || document.hidden || !MIDIManager.isConnected() || typeof scanning !== 'undefined' && scanning) return;
     soundPollBusy = true;
     try {
+      const cp = await askRetry(SEQTRAK.CURRENT_PART, 400, 1);      // v9r: follow the track picked on the unit
+      if (cp && cp.length && cp[0] <= 10 && cp[0] !== selTrack) selectTrack(cp[0], true);
       const p = selTrack, was = curSound[p];
       const d = await askRetry(SEQTRAK.CURRENT_SOUND(p), 400, 1);
       if (d && d.length >= 2) { const n = (d[0] << 7) | d[1]; if (was != null && n !== was) soundLoaded(p); else if (was == null) curSound[p] = n; }
     } catch (e) {}
     soundPollBusy = false;
-  }, 1200);
+  }, 900);
   function onSoundChanged(p) {
     clearTimeout(pcTimers[p]);
     pcTimers[p] = setTimeout(() => soundLoaded(p), 220);
