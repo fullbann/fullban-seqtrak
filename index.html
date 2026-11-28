@@ -3745,7 +3745,7 @@ const MIDIManager = (() => {
   // v9q: the SEQTRAK doesn't always tell us when its sound knob picks a new sound (drums and synths over Bluetooth),
   // so every 1.2 s ask the selected track's sound number - one tiny message - and follow it when it moved.
   let soundPollBusy = false;   // v9r: also follows the track picked on the unit
-  setInterval(async () => {
+  if (false) setInterval(async () => {   // v9u: OFF - asking every second clogged the Bluetooth link
     if (soundPollBusy || editsHold || document.hidden || !MIDIManager.isConnected() || typeof scanning !== 'undefined' && scanning) return;
     soundPollBusy = true;
     try {
@@ -5611,15 +5611,21 @@ const MIDIManager = (() => {
     '<pre id="set-log" class="set-log"></pre>';
   page.appendChild(lg);
   const logEl = lg.querySelector('#set-log'), logCtl = lg.querySelector('#set-log-ctl');
-  let logOn = false, logLines = [], logPatched = false, logT0 = 0;
+  let logOn = false, logLines = [], logPatched = false, logT0 = 0, logLast = {};
   const hx = a => Array.from(a).map(b => b.toString(16).padStart(2, '0')).join(' ');
   function logAdd(dir, bytes) {
     if (!logOn || !bytes || !bytes.length) return;
     const b0 = bytes[0]; if (b0 === 0xF8 || b0 === 0xFE) return;
     let h = hx(bytes);
-    if (b0 === 0xF0) h = h.replace(/^f0 43 [13]0 7f 1c 0c /, '');            // drop the Yamaha header
+    if (b0 === 0xF0) {
+      // v9t: leave out the app's once-a-second "which track / which sound?" check unless the answer changed
+      if (/^f0 43 30 7f 1c 0c (01 10 27|01 1[0-9a] 33) f7$/.test(h)) return;
+      const m = h.match(/^f0 43 10 7f 1c 0c (01 10 27|01 1[0-9a] 33) (.*)$/);
+      if (m) { if (logLast[m[1]] === m[2]) return; logLast[m[1]] = m[2]; }
+      h = h.replace(/^f0 43 [13]0 7f 1c 0c /, '');            // drop the Yamaha header
+    }
     logLines.push(((performance.now() - logT0) / 1000).toFixed(1).padStart(6) + (dir === 'in' ? '  IN  ' : '  OUT ') + h);
-    if (logLines.length > 80) logLines.shift();
+    if (logLines.length > 200) logLines.shift();
     logEl.textContent = logLines.slice().reverse().join('\n');
   }
   function logPatch() {
@@ -5643,7 +5649,7 @@ const MIDIManager = (() => {
   foot.textContent = 'Changes go to the unit as you make them and stay there. Greyed rows have not been read from the unit yet. USB / Bluetooth on-off, USB role and Wi-Fi are left out so this app cannot cut itself off.';
   page.appendChild(foot);
   const credit = document.createElement('p'); credit.className = 'fb-credit';
-  credit.innerHTML = 'Made by <b class="c-fb">Fullban</b> \u00b7 built with <b class="c-cl">Claude</b>';
+  credit.innerHTML = '<span class="fb-ver">v9u</span> \u00b7 Made by <b class="c-fb">Fullban</b> \u00b7 built with <b class="c-cl">Claude</b>';
   page.appendChild(credit);
 
   // ---- read: paced Parameter Requests ----
