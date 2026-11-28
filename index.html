@@ -1172,6 +1172,48 @@ button { touch-action: manipulation; }
 .fb-credit .c-fb { color: var(--fb-blue); }
 .fb-credit .c-cl { color: #d97757; }
 
+/* ===== v9p: MAIN MIX layout B - pan knob beside its value under the name, M/S side by side, fader takes the rest ===== */
+.strip { gap: 3px; }
+.strip .strip-pan { flex-direction: row; align-items: center; justify-content: center; gap: 2px; width: 100%; flex-shrink: 0; }
+.strip .strip-pan .knob-svg { width: 26px !important; max-width: 26px; flex: 0 0 26px; }
+.strip .strip-pan .knob-val { width: auto; min-width: 0; font-size: 9px; padding: 0; }
+.strip .fb-fader, .strip-master .main-fader { flex: 1 1 0; min-height: 90px; }
+.strip-master .main-fader { display: flex; flex-direction: column; align-items: center; width: 100%; }
+.strip-master .main-fader .fb-fader { flex: 1 1 0; }
+.strip-spacer { height: 30px; }
+.strip-btns { flex-direction: row; min-height: 0; gap: 2px; padding: 0 2px; }
+.strip-m, .strip-s { padding: 6px 0; }
+@media (pointer: coarse) { .strip-btns { min-height: 0; gap: 3px; } .strip-m, .strip-s { padding: 9px 0; } }
+.strip-master .main-hp { display: none; }
+.strip-master.phones .main-hp { display: flex; }
+.strip-master.phones .main-spk { display: none; }
+/* v9p: clip hold menu */
+.clip-menu { position: fixed; z-index: 1000; min-width: 190px; background: #18222e; border: 1px solid #3a4b60; border-radius: 10px; box-shadow: 0 12px 34px rgba(0,0,0,.65); padding: 6px; display: flex; flex-direction: column; }
+.clip-menu .cm-t { font-size: 10px; letter-spacing: 1.2px; color: #8fa2b6; font-weight: 800; padding: 4px 10px 6px; }
+.clip-menu button { text-align: left; background: none; border: none; color: #e8eef5; font-size: 14px; font-weight: 800; padding: 11px 12px; border-radius: 6px; cursor: pointer; }
+.clip-menu button small { font-size: 10px; color: #8fa2b6; font-weight: 700; margin-left: 4px; }
+.clip-menu button:hover, .clip-menu button:active { background: #243244; }
+.clip-menu button:disabled { opacity: .35; cursor: default; background: none; }
+.clip-menu .cm-del { color: #ff6b6b; }
+.clip-menu .cm-del.sure { background: #5a1c22; color: #fff; }
+.set-app { margin-top: 8px; }
+.lr-clip { -webkit-touch-callout: none; user-select: none; }
+/* v9p: AWM2 | M1 switch on a synth track's sound panel, and the "which sounds?" question */
+.snd-lib { display: flex; gap: 3px; margin-left: auto; }
+.snd-lib button { padding: 8px 9px; border-radius: 6px; border: 1px solid #3b5d86; background: transparent; color: #9fc4ee; font-weight: 900; font-size: 11px; letter-spacing: .5px; cursor: pointer; }
+.snd-lib button.on { background: #fff; color: #0e2240; border-color: #fff; }
+.snd-lib + .snd-head-nav { margin-left: 6px; }
+.lib-ask { position: fixed; inset: 0; z-index: 1100; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; }
+.la-box { background: #18222e; border: 1px solid #3a4b60; border-radius: 14px; padding: 18px; width: min(520px, 92vw); box-shadow: 0 16px 40px rgba(0,0,0,.6); }
+.la-q { font-size: 17px; font-weight: 900; color: #fff; margin-bottom: 12px; }
+.la-opts { display: flex; gap: 10px; }
+.la-opts button { flex: 1; border: 1px solid #2a3646; border-radius: 12px; background: #101821; padding: 16px 10px; cursor: pointer; color: #e8eef5; }
+.la-opts b { display: block; font-size: 20px; margin-bottom: 4px; }
+.la-opts small { color: #8fa2b6; font-size: 12px; }
+.la-opts .la-m1 { border-color: #d4af37; }
+.la-opts .la-m1 b { color: #ffe48a; }
+.la-note { margin-top: 10px; font-size: 11px; color: #8fa2b6; }
+
 </style>
 </head>
 <body>
@@ -2867,7 +2909,7 @@ const MIDIManager = (() => {
 </script>
   <script>
 /* ============================================
-   FULLBAN SEQ-TRAK — Main App v9o
+   FULLBAN SEQ-TRAK — Main App v9p
    MAIN MIX (mixer + sound), LAUNCH + SEQ (clips, 64 pads, chords, piano roll), DX, FX, M-ONE
    ============================================ */
 
@@ -3023,7 +3065,37 @@ const MIDIManager = (() => {
   function tracksChanged() { trackListeners.forEach(fn => { try { fn(); } catch (e) { console.warn(e); } }); }
   function setTrackType(p, t) {
     if (!SEQTRAK.TYPE_NAMES[t] || trackType[p] === t) return;
+    const was = trackType[p];
     trackType[p] = t; tracksChanged();
+    if ((was === 1 || was === 3) && t === 2) askLib(p);          // v9p: a drum track just became a synth
+  }
+  // ---- v9p: which sound library a synth track browses - Yamaha's AWM2 presets or the installed M1 sounds ----
+  const LIB_KEY = 'fbTrackLib';
+  let trackLib = {}; try { trackLib = JSON.parse(localStorage.getItem(LIB_KEY) || '{}') || {}; } catch (e) { trackLib = {}; }
+  const isM1Name = n => /^M1 /.test(String(n || ''));
+  function libOf(p) { return trackLib[p] || (isM1Name(soundNames[p]) ? 'm1' : 'awm2'); }
+  function setLib(p, lib, load) {
+    trackLib[p] = lib; try { localStorage.setItem(LIB_KEY, JSON.stringify(trackLib)); } catch (e) {}
+    if (lib === 'm1' && load && !isM1Name(soundNames[p]) && MIDIManager.isConnected()) {
+      setM1Target(p); loadM1(M1_SOUNDS.getById(0));
+    }
+    if (p === selTrack) buildSound(p);
+  }
+  function stepM1(p, d) {
+    const k = M1_SOUNDS.SOUNDS.findIndex(x => nameKey(x.name) === nameKey(soundNames[p]));
+    const i = ((k < 0 ? (d > 0 ? -1 : 0) : k) + d + 100) % 100;
+    setM1Target(p); loadM1(M1_SOUNDS.getById(i));
+  }
+  function askLib(p) {
+    document.querySelectorAll('.lib-ask').forEach(e => e.remove());
+    const m = document.createElement('div'); m.className = 'lib-ask';
+    m.innerHTML = `<div class="la-box"><div class="la-q">${trackShort(p)} is now a synth track - which sounds?</div>
+      <div class="la-opts"><button data-l="awm2"><b>AWM2</b><small>Yamaha's own</small></button>
+      <button data-l="m1" class="la-m1"><b>M1</b><small>your installed M1 sounds</small></button></div>
+      <div class="la-note">You can change this later on the track's sound panel.</div></div>`;
+    m.querySelectorAll('button').forEach(b => b.onclick = () => { m.remove(); setLib(p, b.dataset.l, true); });
+    m.addEventListener('pointerdown', e => { if (e.target === m) m.remove(); });
+    document.body.appendChild(m);
   }
   const REG = new Map();              // key -> Set of widgets
   function reg(def, w) {
@@ -3201,6 +3273,7 @@ const MIDIManager = (() => {
     s.style.setProperty('--kc', tk.color);
     s.innerHTML = `<button class="strip-name">${trackShort(p)}</button><div class="strip-snd" title=""></div>`;
     const pan = pk(SEQTRAK.P.pan(p), tk.color, { size: 'sm', label: 'PAN' });
+    pan.classList.add('strip-pan');                    // v9p: small pan knob with its value beside it -> taller fader
     s.appendChild(pan);
     const volDef = SEQTRAK.P.volume(p);
     const fader = reg(volDef, Fader(volDef, tk.color, v => sendDef(volDef, v)));
@@ -3280,15 +3353,22 @@ const MIDIManager = (() => {
     sndGrid.innerHTML = '';
     const tk = SEQTRAK.TRACKS[p], c = tk.color, P = SEQTRAK.P;
     const grp = groupOf(p);
-    const groupName = { drum: trackType[p] === 3 ? 'DRUM KIT' : 'DRUM', synth: 'AWM2 SYNTH', dx: 'DX · FM', sampler: 'SAMPLER' }[grp];
+    const groupName = { drum: trackType[p] === 3 ? 'DRUM KIT' : 'DRUM', synth: libOf(p) === 'm1' ? 'M1 SYNTH' : 'AWM2 SYNTH', dx: 'DX · FM', sampler: 'SAMPLER' }[grp];
     sndHead.style.setProperty('--kc', c);
     sndHead.innerHTML = `<div class="snd-head-name">${trackTitle(p)}</div><div class="snd-head-info"><div class="snd-head-sound" id="snd-head-sound">${soundNames[p] || '—'}</div><div class="snd-head-sub">TRACK ${p + 1} · CH ${p + 1} · ${groupName}</div></div>`;
     if (presetEngine(p)) {
       const nav = document.createElement('div');
       nav.className = 'snd-head-nav';
       nav.innerHTML = '<button class="snd-nav-btn" data-d="-1">◀</button><button class="snd-nav-btn snd-browse-btn">BROWSE</button><button class="snd-nav-btn" data-d="1">▶</button>';
-      nav.querySelectorAll('[data-d]').forEach(b => b.onclick = () => stepPreset(p, +b.dataset.d));
-      nav.querySelector('.snd-browse-btn').onclick = () => openBrowser(p);
+      const m1 = grp === 'synth' && libOf(p) === 'm1';
+      nav.querySelectorAll('[data-d]').forEach(b => b.onclick = () => m1 ? stepM1(p, +b.dataset.d) : stepPreset(p, +b.dataset.d));
+      nav.querySelector('.snd-browse-btn').onclick = () => { if (m1) { setM1Target(p); document.querySelector('.tab[data-page="m1"]').click(); } else openBrowser(p); };
+      if (grp === 'synth') {                                              // v9p: AWM2 | M1 switch
+        const lib = document.createElement('div'); lib.className = 'snd-lib';
+        lib.innerHTML = `<button data-l="awm2"${m1 ? '' : ' class="on"'}>AWM2</button><button data-l="m1"${m1 ? ' class="on"' : ''}>M1</button>`;
+        lib.querySelectorAll('button').forEach(b => b.onclick = () => { if (b.dataset.l !== libOf(p)) setLib(p, b.dataset.l, true); });
+        sndHead.appendChild(lib);
+      }
       sndHead.appendChild(nav);
     }
     if (grp === 'dx') {
@@ -4289,7 +4369,8 @@ const MIDIManager = (() => {
     if (lastTickAt && now - lastTickAt > 40 && now - lastTickAt < 600) stepMs = now - lastTickAt;
     lastTickAt = now;
     playStep++;
-    if (launchQ.length && playStep % 16 === 15 && !launchTimer) launchTimer = setTimeout(flushLaunch, Math.max(0, (stepMs || 115) * 0.72));
+    const q = launchSteps();
+    if (launchQ.length && q && playStep % q === q - 1 && !launchTimer) launchTimer = setTimeout(flushLaunch, Math.max(0, (stepMs || 115) * 0.72));
     if (launchVisible()) paintPlayhead();
   }
   function flushLaunch() {
@@ -4305,15 +4386,20 @@ const MIDIManager = (() => {
   }
   function queueLaunch(list) {
     list.forEach(([p, n]) => { launchQ = launchQ.filter(x => x[0] !== p); launchQ.push([p, n]); });
-    let quant = true; try { quant = localStorage.getItem('fbLaunchQuant') !== '0'; } catch (e) {}
-    if (!playing || !quant) { flushLaunch(); return; }
+    const q = launchSteps();
+    if (!playing || !q) { flushLaunch(); return; }
     const now = performance.now();
     if (stepMs && now - lastTickAt < 600) return;                       // clock is arriving: tick16 fires it on the bar
     if (!playT0) { flushLaunch(); return; }                             // no clock and no start time: launch now
     const bi = document.getElementById('seq-bpm-input');
-    const bar = 240000 / (Math.max(20, parseInt(bi && bi.value, 10) || 120));
+    const bar = 240000 / (Math.max(20, parseInt(bi && bi.value, 10) || 120)) * q / 16;
     clearTimeout(launchTimer);
     launchTimer = setTimeout(flushLaunch, Math.max(0, bar - ((now - playT0) % bar) - 35));
+  }
+  // v9p: when a tapped clip / row starts - Settings > CLIP LAUNCH (stored on this device)
+  function launchSteps() {
+    let v = 'bar'; try { v = localStorage.getItem('fbLaunchQ') || (localStorage.getItem('fbLaunchQuant') === '0' ? 'now' : 'bar'); } catch (e) {}
+    return { now: 0, beat: 4, bar: 16, '2bar': 32 }[v] ?? 16;
   }
   function clockIn(b) {                               // F9 = a 16th from the PC bridge; F8 = raw clock (6 per 16th)
     if (b === 0xF9) tick16();
@@ -4563,7 +4649,8 @@ const MIDIManager = (() => {
         c.className = 'lr-clip' + (patSel[p] === n ? ' on' : '') + (clipHas[p][n] === true ? ' has' : clipHas[p][n] === false ? ' empty' : '');
         c.dataset.track = p; c.dataset.pat = n; c.style.setProperty('--kc', tk.color);
         c.innerHTML = `<span>${n + 1}</span>`;
-        c.onclick = () => launchClip(p, n);
+        c.onclick = () => { if (c._held) { c._held = false; return; } launchClip(p, n); };
+        holdMenu(c, p, n);
         r.appendChild(c);
       });
       const sb = document.createElement('button'); sb.className = 'lg-scene' + (sceneOn(n) ? ' on' : ''); sb.dataset.scene = n;
@@ -4578,6 +4665,62 @@ const MIDIManager = (() => {
     sr.querySelector('#clip-scan').onclick = () => scanClips();
     paintScanMsg();
     if (!scanAuto && MIDIManager.isConnected()) { scanAuto = true; setTimeout(() => { if (!playing && !busy) scanClips(); }, 6000); }
+  }
+  // ---- v9p: hold a clip (or right-click) for COPY / PASTE / NEW (EMPTY) / DELETE ----
+  // copy / paste use the unit's own pattern clipboard (77 01 20 / 77 01 21, part + pattern; from the official app,
+  // not yet tried on hardware); delete is 01 1p 37 = pattern slot (verified).
+  let clipBoard = null, clipMenuEl = null;
+  function closeClipMenu() { if (clipMenuEl) { clipMenuEl.remove(); clipMenuEl = null; } }
+  document.addEventListener('pointerdown', e => { if (clipMenuEl && !clipMenuEl.contains(e.target)) closeClipMenu(); }, true);
+  function holdMenu(c, p, n) {
+    let t = null;
+    c.addEventListener('pointerdown', e => { if (e.button) return; c._held = false; t = setTimeout(() => { c._held = true; openClipMenu(c, p, n); }, 480); });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => c.addEventListener(ev, () => clearTimeout(t)));
+    c.addEventListener('contextmenu', e => { e.preventDefault(); clearTimeout(t); openClipMenu(c, p, n); });
+  }
+  const kindOf = p => isDrumPart(p) ? 'drum' : 'notes';
+  function clipMsg(t) { scanMsg = t; paintScanMsg(); }
+  function afterClipChange(p, n) {
+    if (patSel[p] === n) { steps[p].fill(null); rollEvents[p] = null; if (p === seqTrack && launchVisible()) loadTrack(); }
+    paintHas();
+  }
+  function openClipMenu(c, p, n) {
+    closeClipMenu();
+    const m = document.createElement('div'); m.className = 'clip-menu';
+    const canPaste = clipBoard && kindOf(clipBoard.p) === kindOf(p) && !(clipBoard.p === p && clipBoard.n === n);
+    m.innerHTML = `<div class="cm-t">CLIP ${n + 1} \u00b7 ${trackShort(p)}</div>
+      <button data-a="copy">\u29c9 COPY</button>
+      <button data-a="paste"${canPaste ? '' : ' disabled'}>\u2398 PASTE${clipBoard ? ` <small>from ${trackShort(clipBoard.p)} \u00b7 ${clipBoard.n + 1}</small>` : ''}</button>
+      <button data-a="new">\uff0b NEW (EMPTY)</button>
+      <button data-a="del" class="cm-del">\u2715 DELETE</button>`;
+    document.body.appendChild(m);
+    const r = c.getBoundingClientRect(), mw = m.offsetWidth, mh = m.offsetHeight;
+    m.style.left = Math.max(6, Math.min(innerWidth - mw - 6, r.left + r.width / 2 - mw / 2)) + 'px';
+    m.style.top = (r.bottom + mh + 6 < innerHeight ? r.bottom + 4 : Math.max(6, r.top - mh - 4)) + 'px';
+    clipMenuEl = m;
+    m.querySelectorAll('button').forEach(b => b.onclick = async () => {
+      const a = b.dataset.a;
+      if (!MIDIManager.isConnected()) { clipMsg('Connect the SEQTRAK first.'); closeClipMenu(); return; }
+      ensureMode();
+      if (a === 'copy') {
+        MIDIManager.send(SEQTRAK.buildParamData([0x77, 0x01, 0x20], [p, n]));
+        clipBoard = { p, n }; clipMsg(`Copied ${trackShort(p)} clip ${n + 1}. Hold another clip to paste.`);
+      } else if (a === 'paste') {
+        if (!canPaste) return;
+        MIDIManager.send(SEQTRAK.buildParamData([0x77, 0x01, 0x21], [p, n]));
+        clipHas[p][n] = clipHas[clipBoard.p][clipBoard.n];
+        clipMsg(`Pasted into ${trackShort(p)} clip ${n + 1}.`);
+        await sleep(300); afterClipChange(p, n);
+      } else if (a === 'new' || a === 'del') {
+        if (a === 'del' && !b.classList.contains('sure')) { b.classList.add('sure'); b.innerHTML = '\u2715 TAP AGAIN TO DELETE'; return; }
+        MIDIManager.send(SEQTRAK.buildParam([0x01, 0x10 | p, 0x37], n));
+        clipHas[p][n] = false;
+        clipMsg(a === 'new' ? `${trackShort(p)} clip ${n + 1} is empty and selected.` : `Deleted ${trackShort(p)} clip ${n + 1}.`);
+        await sleep(200); afterClipChange(p, n);
+        if (a === 'new') launchClip(p, n);
+      }
+      closeClipMenu();
+    });
   }
   // v9n: which clips hold notes (filled like the MPC's clip view, empty ones dimmed). The SEQTRAK only lets a
   // pattern be read while it is the selected one, so the scan steps every track through its six patterns and
@@ -5101,12 +5244,14 @@ const MIDIManager = (() => {
     buildSound(selTrack);
     buildM1Targets();
   });
-  async function readTypes() {
+  async function readTypes(ask) {
+    const before = trackType.slice();
     for (let p = 0; p < 11; p++) {
       const d = await askRetry(SEQTRAK.TYPE_ADDR(p), 500, 2);
       if (d && d.length) trackType[p] = d[0];
     }
     tracksChanged();
+    if (ask) for (let p = 0; p < 7; p++) if ((before[p] === 1 || before[p] === 3) && trackType[p] === 2) askLib(p);
   }
 
   // ---- Incoming MIDI: everything the SEQTRAK sends moves the matching control ----
@@ -5125,7 +5270,7 @@ const MIDIManager = (() => {
       if (w && w.length) { w.shift()(pc.data); }
       else if (pc.addr[0] === 0x01 && (pc.addr[1] & 0xF0) === 0x10 && pc.addr[2] === 0x35) setSoundName(pc.addr[1] & 0x0F, SEQTRAK.decodeName(pc.data));
       else if (pc.addr[0] === 0x01 && (pc.addr[1] & 0xF0) === 0x10 && pc.addr[2] === 0x3C && pc.data.length) setTrackType(pc.addr[1] & 0x0F, pc.data[0]);
-      else if (pc.addr[0] === 0x01 && pc.addr[1] === 0x33 && pc.addr[2] === 0x01) setTimeout(readTypes, 300);   // a drum track was re-typed
+      else if (pc.addr[0] === 0x01 && pc.addr[1] === 0x33 && pc.addr[2] === 0x01) setTimeout(() => readTypes(true), 300);   // a drum track was re-typed
       else if (pc.addr[0] === 0x70 && (pc.addr[1] & 0xF0) === 0x40) {
         const p = pc.addr[1] & 0x0F, st = pc.addr[2], d = pc.data;
         if (p < 11 && st < 128 && !scanning) { steps[p][st] = d.length >= 6 ? { note: d[0], vel: d[1], gate: (d[4] << 7) | d[5] } : false; paintStep(p, st); }
@@ -5328,6 +5473,18 @@ const MIDIManager = (() => {
     grid.appendChild(p);
   });
   page.appendChild(grid);
+  // ---- v9p: app settings (kept on this device, not on the SEQTRAK) ----
+  const app = document.createElement('div'); app.className = 'section-panel set-panel set-app';
+  app.innerHTML = '<div class="section-title" style="color:var(--fb-blue)"><span class="dot" style="background:var(--fb-blue)"></span>CLIP LAUNCH (THIS APP)</div>' +
+    '<div class="set-row"><div class="set-label"><span>Launch on</span><small>when a tapped clip or row starts while playing</small></div><div class="set-ctl" id="set-launchq"></div></div>';
+  const lq = app.querySelector('#set-launchq');
+  let cur = 'bar'; try { cur = localStorage.getItem('fbLaunchQ') || (localStorage.getItem('fbLaunchQuant') === '0' ? 'now' : 'bar'); } catch (e) {}
+  [['now', 'NOW'], ['beat', 'BEAT'], ['bar', '1 BAR'], ['2bar', '2 BARS']].forEach(([v, t]) => {
+    const b = document.createElement('button'); b.className = 'set-opt' + (v === cur ? ' active' : ''); b.textContent = t;
+    b.onclick = () => { try { localStorage.setItem('fbLaunchQ', v); } catch (e) {} lq.querySelectorAll('button').forEach(x => x.classList.toggle('active', x === b)); };
+    lq.appendChild(b);
+  });
+  page.appendChild(app);
   const foot = document.createElement('p'); foot.className = 'set-foot';
   foot.textContent = 'Changes go to the unit as you make them and stay there. Greyed rows have not been read from the unit yet. USB / Bluetooth on-off, USB role and Wi-Fi are left out so this app cannot cut itself off.';
   page.appendChild(foot);

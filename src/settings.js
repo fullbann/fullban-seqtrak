@@ -113,6 +113,18 @@
     grid.appendChild(p);
   });
   page.appendChild(grid);
+  // ---- v9p: app settings (kept on this device, not on the SEQTRAK) ----
+  const app = document.createElement('div'); app.className = 'section-panel set-panel set-app';
+  app.innerHTML = '<div class="section-title" style="color:var(--fb-blue)"><span class="dot" style="background:var(--fb-blue)"></span>CLIP LAUNCH (THIS APP)</div>' +
+    '<div class="set-row"><div class="set-label"><span>Launch on</span><small>when a tapped clip or row starts while playing</small></div><div class="set-ctl" id="set-launchq"></div></div>';
+  const lq = app.querySelector('#set-launchq');
+  let cur = 'bar'; try { cur = localStorage.getItem('fbLaunchQ') || (localStorage.getItem('fbLaunchQuant') === '0' ? 'now' : 'bar'); } catch (e) {}
+  [['now', 'NOW'], ['beat', 'BEAT'], ['bar', '1 BAR'], ['2bar', '2 BARS']].forEach(([v, t]) => {
+    const b = document.createElement('button'); b.className = 'set-opt' + (v === cur ? ' active' : ''); b.textContent = t;
+    b.onclick = () => { try { localStorage.setItem('fbLaunchQ', v); } catch (e) {} lq.querySelectorAll('button').forEach(x => x.classList.toggle('active', x === b)); };
+    lq.appendChild(b);
+  });
+  page.appendChild(app);
   const foot = document.createElement('p'); foot.className = 'set-foot';
   foot.textContent = 'Changes go to the unit as you make them and stay there. Greyed rows have not been read from the unit yet. USB / Bluetooth on-off, USB role and Wi-Fi are left out so this app cannot cut itself off.';
   page.appendChild(foot);

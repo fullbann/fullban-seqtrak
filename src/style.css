@@ -1160,3 +1160,45 @@ button { touch-action: manipulation; }
 .fb-credit b { font-weight: 800; }
 .fb-credit .c-fb { color: var(--fb-blue); }
 .fb-credit .c-cl { color: #d97757; }
+
+/* ===== v9p: MAIN MIX layout B - pan knob beside its value under the name, M/S side by side, fader takes the rest ===== */
+.strip { gap: 3px; }
+.strip .strip-pan { flex-direction: row; align-items: center; justify-content: center; gap: 2px; width: 100%; flex-shrink: 0; }
+.strip .strip-pan .knob-svg { width: 26px !important; max-width: 26px; flex: 0 0 26px; }
+.strip .strip-pan .knob-val { width: auto; min-width: 0; font-size: 9px; padding: 0; }
+.strip .fb-fader, .strip-master .main-fader { flex: 1 1 0; min-height: 90px; }
+.strip-master .main-fader { display: flex; flex-direction: column; align-items: center; width: 100%; }
+.strip-master .main-fader .fb-fader { flex: 1 1 0; }
+.strip-spacer { height: 30px; }
+.strip-btns { flex-direction: row; min-height: 0; gap: 2px; padding: 0 2px; }
+.strip-m, .strip-s { padding: 6px 0; }
+@media (pointer: coarse) { .strip-btns { min-height: 0; gap: 3px; } .strip-m, .strip-s { padding: 9px 0; } }
+.strip-master .main-hp { display: none; }
+.strip-master.phones .main-hp { display: flex; }
+.strip-master.phones .main-spk { display: none; }
+/* v9p: clip hold menu */
+.clip-menu { position: fixed; z-index: 1000; min-width: 190px; background: #18222e; border: 1px solid #3a4b60; border-radius: 10px; box-shadow: 0 12px 34px rgba(0,0,0,.65); padding: 6px; display: flex; flex-direction: column; }
+.clip-menu .cm-t { font-size: 10px; letter-spacing: 1.2px; color: #8fa2b6; font-weight: 800; padding: 4px 10px 6px; }
+.clip-menu button { text-align: left; background: none; border: none; color: #e8eef5; font-size: 14px; font-weight: 800; padding: 11px 12px; border-radius: 6px; cursor: pointer; }
+.clip-menu button small { font-size: 10px; color: #8fa2b6; font-weight: 700; margin-left: 4px; }
+.clip-menu button:hover, .clip-menu button:active { background: #243244; }
+.clip-menu button:disabled { opacity: .35; cursor: default; background: none; }
+.clip-menu .cm-del { color: #ff6b6b; }
+.clip-menu .cm-del.sure { background: #5a1c22; color: #fff; }
+.set-app { margin-top: 8px; }
+.lr-clip { -webkit-touch-callout: none; user-select: none; }
+/* v9p: AWM2 | M1 switch on a synth track's sound panel, and the "which sounds?" question */
+.snd-lib { display: flex; gap: 3px; margin-left: auto; }
+.snd-lib button { padding: 8px 9px; border-radius: 6px; border: 1px solid #3b5d86; background: transparent; color: #9fc4ee; font-weight: 900; font-size: 11px; letter-spacing: .5px; cursor: pointer; }
+.snd-lib button.on { background: #fff; color: #0e2240; border-color: #fff; }
+.snd-lib + .snd-head-nav { margin-left: 6px; }
+.lib-ask { position: fixed; inset: 0; z-index: 1100; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; }
+.la-box { background: #18222e; border: 1px solid #3a4b60; border-radius: 14px; padding: 18px; width: min(520px, 92vw); box-shadow: 0 16px 40px rgba(0,0,0,.6); }
+.la-q { font-size: 17px; font-weight: 900; color: #fff; margin-bottom: 12px; }
+.la-opts { display: flex; gap: 10px; }
+.la-opts button { flex: 1; border: 1px solid #2a3646; border-radius: 12px; background: #101821; padding: 16px 10px; cursor: pointer; color: #e8eef5; }
+.la-opts b { display: block; font-size: 20px; margin-bottom: 4px; }
+.la-opts small { color: #8fa2b6; font-size: 12px; }
+.la-opts .la-m1 { border-color: #d4af37; }
+.la-opts .la-m1 b { color: #ffe48a; }
+.la-note { margin-top: 10px; font-size: 11px; color: #8fa2b6; }
