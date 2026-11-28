@@ -1227,6 +1227,9 @@ button { touch-action: manipulation; }
 @media (pointer: coarse) { .strip-type { padding: 5px 0; font-size: 9px; } }
 .strip-type:not(.can) { visibility: hidden; }
 
+/* v9s: MIDI log */
+.set-log { max-height: 320px; overflow: auto; background: #070b10; border: 1px solid #1e2834; border-radius: 6px; padding: 8px 10px; font: 11px/1.45 ui-monospace, Consolas, monospace; color: #9fe0b0; white-space: pre; margin: 6px 0 0; min-height: 40px; }
+
 </style>
 </head>
 <body>
@@ -2915,6 +2918,7 @@ const MIDIManager = (() => {
     set onConnect(fn) { onConnect = fn; },
     set onDisconnect(fn) { onDisconnect = fn; },
     set onMidiMessage(fn) { onMidiMessage = fn; },
+    get onMidiMessage() { return onMidiMessage; },
   };
 
 })();
@@ -3411,7 +3415,10 @@ const MIDIManager = (() => {
     trackSelHooks.forEach(fn => { try { fn(p, changed); } catch (e) { console.warn(e); } });
   }
   document.querySelector('.tab[data-page="dx"]').addEventListener('click', () => { if (selTrack !== 9) selectTrack(9); });
-  document.querySelector('.tab[data-page="m1"]').addEventListener('click', () => { if (typeof m1Target === 'number' && selTrack !== m1Target) selectTrack(m1Target); });
+  document.querySelector('.tab[data-page="m1"]').addEventListener('click', async () => {
+    if (typeof m1Target === 'number' && selTrack !== m1Target) selectTrack(m1Target);
+    if (MIDIManager.isConnected()) { await fetchName(m1Target); try { syncM1Pick(m1Target); } catch (e) {} }   // v9s: light the sound it holds now
+  });
 
   function buildSound(p) {
     unreg(sndGrid);
@@ -5597,6 +5604,41 @@ const MIDIManager = (() => {
     lq.appendChild(b);
   });
   page.appendChild(app);
+  // v9s: MIDI LOG - what goes to and comes back from the SEQTRAK, so a screenshot shows what the unit really does
+  const lg = document.createElement('div'); lg.className = 'set-sec set-app';
+  lg.innerHTML = '<div class="section-title" style="color:var(--fb-blue)"><span class="dot" style="background:var(--fb-blue)"></span>MIDI LOG (FOR FIXING THINGS)</div>' +
+    '<div class="set-row"><div class="set-label"><span>Record messages</span><small>turn on, do the thing on the SEQTRAK, come back and screenshot</small></div><div class="set-ctl" id="set-log-ctl"></div></div>' +
+    '<pre id="set-log" class="set-log"></pre>';
+  page.appendChild(lg);
+  const logEl = lg.querySelector('#set-log'), logCtl = lg.querySelector('#set-log-ctl');
+  let logOn = false, logLines = [], logPatched = false, logT0 = 0;
+  const hx = a => Array.from(a).map(b => b.toString(16).padStart(2, '0')).join(' ');
+  function logAdd(dir, bytes) {
+    if (!logOn || !bytes || !bytes.length) return;
+    const b0 = bytes[0]; if (b0 === 0xF8 || b0 === 0xFE) return;
+    let h = hx(bytes);
+    if (b0 === 0xF0) h = h.replace(/^f0 43 [13]0 7f 1c 0c /, '');            // drop the Yamaha header
+    logLines.push(((performance.now() - logT0) / 1000).toFixed(1).padStart(6) + (dir === 'in' ? '  IN  ' : '  OUT ') + h);
+    if (logLines.length > 80) logLines.shift();
+    logEl.textContent = logLines.slice().reverse().join('\n');
+  }
+  function logPatch() {
+    if (logPatched) return; logPatched = true;
+    const send = MIDIManager.send.bind(MIDIManager);
+    MIDIManager.send = m => { try { if (m && m.length && typeof m[0] === 'object') Array.from(m).forEach(x => logAdd('out', x)); else logAdd('out', m); } catch (e) {} return send(m); };
+    const inj = MIDIManager.onMidiMessage;
+    MIDIManager.onMidiMessage = d => { try { logAdd('in', d); } catch (e) {} return inj && inj(d); };
+  }
+  [['on', 'START'], ['off', 'STOP'], ['clr', 'CLEAR']].forEach(([v, t]) => {
+    const b = document.createElement('button'); b.className = 'set-opt'; b.textContent = t;
+    b.onclick = () => {
+      if (v === 'on') { logPatch(); if (!logLines.length) logT0 = performance.now(); logOn = true; }
+      if (v === 'off') logOn = false;
+      if (v === 'clr') { logLines = []; logT0 = performance.now(); logEl.textContent = ''; }
+      logCtl.querySelectorAll('button').forEach((x, i) => x.classList.toggle('active', i === 0 ? logOn : (i === 1 ? !logOn : false)));
+    };
+    logCtl.appendChild(b);
+  });
   const foot = document.createElement('p'); foot.className = 'set-foot';
   foot.textContent = 'Changes go to the unit as you make them and stay there. Greyed rows have not been read from the unit yet. USB / Bluetooth on-off, USB role and Wi-Fi are left out so this app cannot cut itself off.';
   page.appendChild(foot);
