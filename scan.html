@@ -1,0 +1,56 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Fullban SEQTRAK user-sound scan</title>
+<style>body{background:#0b1016;color:#cfe;font:14px/1.5 Consolas,monospace;padding:20px}button{font:16px sans-serif;padding:10px 18px;margin:0 8px 12px 0;background:#2d8cf0;color:#fff;border:0;border-radius:6px}pre{background:#05080c;padding:12px;border-radius:6px;white-space:pre-wrap}</style></head><body>
+<h2 style="font-family:sans-serif">Fullban SEQTRAK user-sound scan (read-only)</h2>
+<p style="font-family:sans-serif">Close the Yamaha app and other tabs using the SEQTRAK, then press SCAN. Nothing is written except the content-mode switch, which is put back at the end. Takes a few minutes.</p>
+<button id="go">SCAN</button><button id="save">SAVE RESULT</button><pre id="log"></pre>
+<script>
+const L = s => { const el = document.getElementById('log'); el.textContent += s + '\n'; window.scrollTo(0, document.body.scrollHeight); };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let o, q = [], waiter = null, result = { lists: {}, sounds: [] };
+function onIn(e) { const d = Array.from(e.data); if (d[0] !== 0xF0) return; if (waiter) { const w = waiter; waiter = null; w(d); } else q.push(d); }
+function get(ms) { if (q.length) return Promise.resolve(q.shift()); return new Promise(r => { const t = setTimeout(() => { waiter = null; r(null); }, ms); waiter = d => { clearTimeout(t); r(d); }; }); }
+const flush = () => { q = []; };
+function unpack7(enc) { const out = []; for (let i = 0; i < enc.length; i += 8) { const g = enc.slice(i, i + 8); if (g.length < 2) break; const h = g[0]; g.slice(1).forEach((b, k) => out.push(b | (((h >> (6 - k)) & 1) << 7))); } return out; }
+function cks(b) { let s = 0; for (let i = 7; i < b.length - 2; i++) s += b[i]; s &= 0x7F; return s === 0 ? 0 : (0x80 - s) & 0x7F; }
+function ack(m, res) { const b = [0xF0,0x43,0x00,0x7F,0x1C,0x00,0x0C,0x0C,0x01,0x21,0x00, res||0, m[8], m[9], m[10], m[13], m[14], 0,0,0, 0xF7]; b[19] = cks(b); o.send(b); }
+const MODE = v => [0xF0,0x43,0x10,0x7F,0x1C,0x0C,0x01,0x10,0x01,v,0xF7];
+const txt = a => a.map(c => String.fromCharCode(c)).join('');
+async function catlist(p) {
+  flush(); o.send([0xF0,0x43,0x20,0x7F,0x1C,0x0C,0x0C,0x11,p,0xF7]); const names = [];
+  for (;;) { const d = await get(1500); if (!d) break; const pay = d.slice(11, -2);
+    for (let i = 4; i < pay.length - 124; i += 228) { const nm = txt(unpack7(pay.slice(i + 25, i + 125))).split('\0')[0]; if (nm) names.push(nm); } }
+  return names;
+}
+async function pullSound(n) {
+  flush(); o.send([0xF0,0x43,0x20,0x7F,0x1C,0x0C,0x03,(n>>7)&0x7F,n&0x7F,0xF7]);
+  const body = {}; let hdr = false;
+  for (let k = 0; k < 400; k++) { const d = await get(1500); if (!d) break; if (d.length < 17) continue;
+    if (d[9] === 0x22) return { err: 'refused ' + d[11] };
+    const ah = d[8]; if ([2,3,4,5].includes(ah)) { hdr = true; ack(d); continue; }
+    (body[ah] = body[ah] || []).push(d.slice(15, -2)); ack(d); }
+  if (!body[7]) return { err: hdr ? 'header only' : 'no answer' };
+  const enc = [].concat(...body[7]); return { sb: unpack7(enc.slice(125)), enc };
+}
+const nameOf = sb => { let s = []; for (let g = 0; g < 4; g++) s = s.concat(sb.slice(9 + g*8, 16 + g*8)); return txt(s).replace(/[\0 ]+$/, ''); };
+document.getElementById('go').onclick = async () => {
+  document.getElementById('log').textContent = ''; result = { lists: {}, sounds: [] };
+  const acc = await navigator.requestMIDIAccess({ sysex: true });
+  const i = [...acc.inputs.values()].find(p => /seqtrak/i.test(p.name)); o = [...acc.outputs.values()].find(p => /seqtrak/i.test(p.name));
+  if (!i || !o) { L('No SEQTRAK port'); return; }
+  i.onmidimessage = onIn; L('Port: ' + i.name);
+  try {
+    o.send(MODE(1)); await sleep(400); flush();
+    L('== Synth category lists');
+    for (let p = 0; p < 15; p++) { const l = await catlist(p); result.lists[p] = l; L('cat ' + p + ' (' + l.length + '): ' + l.join(', ')); }
+    L('== User sounds 4096 up');
+    let empty = 0;
+    for (let n = 4096; n < 4700; n++) {
+      const r = await pullSound(n); await sleep(50);
+      if (!r.sb) { empty++; if (n % 25 === 0) L('  ' + n + ' ... (' + r.err + ')'); if (n > 4309 && empty >= 60) break; continue; }
+      empty = 0; const nm = nameOf(r.sb); result.sounds.push({ n, name: nm }); L(n + '  ' + nm);
+    }
+    L('found ' + result.sounds.length + ' user sounds');
+  } finally { o.send(MODE(0)); await sleep(300); L('content mode put back to 0'); L('DONE'); }
+};
+document.getElementById('save').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(result, null, 1)])); a.download = 'seqtrak-scan.json'; a.click(); };
+</script></body></html>
