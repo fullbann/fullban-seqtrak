@@ -3945,6 +3945,8 @@ const MIDIManager = (() => {
     steps[p][s] = d.length >= 6 ? { note: d[0], vel: d[1], gate: (d[4] << 7) | d[5] } : false;
     paintStep(p, s);
   }
+  // v9ac: whatever is read from the unit for a track's selected clip also says whether that clip holds notes (notes added on the SEQTRAK itself)
+  function markHas(p, v) { try { if (typeof patSel[p] === 'number') { clipHas[p][patSel[p]] = v; paintHas(); } } catch (e) {} }
   async function readRoll(p) {
     const list = [];
     for (let idx = 0; idx < 1024; idx++) {
@@ -3954,6 +3956,7 @@ const MIDIManager = (() => {
       list.push({ idx, time: (d[0] << 7) | d[1], type: d[2], note: d[3], vel: d[4], gate: (d[6] << 7) | d[7] });
     }
     rollEvents[p] = list.filter(e => e.type === 0);
+    markHas(p, rollEvents[p].length > 0);
     return list;
   }
   let readToken = 0;
@@ -3963,6 +3966,7 @@ const MIDIManager = (() => {
     if (isDrumPart(p)) {
       renderSeq();
       for (let s = 0; s < Math.min(seqLen, 128); s++) { if (tok !== readToken) return; await readStep(p, s); }
+      { const rd = steps[p].slice(0, Math.min(seqLen, 128)); if (rd.some(v => v)) markHas(p, true); else if (rd.every(v => v === false)) markHas(p, false); }
     } else {
       setBusy(true, 'Reading the pattern from the SEQTRAK...');
       const ok = await readRoll(p);
@@ -4485,7 +4489,7 @@ const MIDIManager = (() => {
       const a = new Uint8Array(msgs.reduce((t, m) => t + m.length, 0)); let o = 0; msgs.forEach(m => { a.set(m, o); o += m.length; });
       MIDIManager.send(a);
     } else msgs.forEach(m => MIDIManager.send(m));
-    setTimeout(async () => { for (const [p] of list) await confirmPattern(p); }, 300);
+    setTimeout(async () => { for (const [p] of list) await confirmPattern(p, list.length <= 3); }, 300);
   }
   function queueLaunch(list) {
     list.forEach(([p, n]) => { launchQ = launchQ.filter(x => x[0] !== p); launchQ.push([p, n]); });
@@ -5057,7 +5061,7 @@ const MIDIManager = (() => {
   }
   let modeSet = false;
   function ensureMode() { if (!modeSet) { MIDIManager.send(SEQTRAK.buildParam(SEQTRAK.PATTERN_MODE, 1)); modeSet = true; } }
-  async function confirmPattern(p) {
+  async function confirmPattern(p, check) {
     const d = await askRetry(SEQTRAK.PATTERN_SELECT(p).addr, 500, 2);
     const was = patSel[p];
     if (d && d.length) patSel[p] = d[0];
@@ -5068,6 +5072,7 @@ const MIDIManager = (() => {
       else if (seqMode === 'multi' && launchVisible()) { renderSeq(); }
     }
     if (p === seqTrack) document.querySelectorAll('.pattern-btn').forEach(b => b.classList.toggle('active', +b.dataset.pattern === patSel[p]));
+    if (check && !scanning) { const n = patSel[p]; clipHasNotes(p).then(v => { if (!scanning && patSel[p] === n) { clipHas[p][n] = v; paintHas(); } }); }   // v9ac: a clip filled on the unit lights up when you go to it
   }
   function launchClip(p, n) {
     ensureMode();
@@ -5849,7 +5854,7 @@ const MIDIManager = (() => {
   foot.textContent = 'Changes go to the unit as you make them and stay there. Greyed rows have not been read from the unit yet. USB / Bluetooth on-off, USB role and Wi-Fi are left out so this app cannot cut itself off.';
   page.appendChild(foot);
   const credit = document.createElement('p'); credit.className = 'fb-credit';
-  credit.innerHTML = '<span class="fb-ver">v9ab</span> \u00b7 Made by <b class="c-fb">Fullban</b> \u00b7 built with <b class="c-cl">Claude</b>';
+  credit.innerHTML = '<span class="fb-ver">v9ac</span> \u00b7 Made by <b class="c-fb">Fullban</b> \u00b7 built with <b class="c-cl">Claude</b>';
   page.appendChild(credit);
 
   // ---- read: paced Parameter Requests ----
