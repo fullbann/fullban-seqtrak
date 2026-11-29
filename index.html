@@ -4509,8 +4509,8 @@ const MIDIManager = (() => {
     return { now: 0, beat: 4, bar: 16, '2bar': 32 }[v] ?? 16;
   }
   function clockIn(b) {                               // F9 = a 16th from the PC bridge; F8 = raw clock (6 per 16th)
-    if (b === 0xF9) tick16();
-    else if (++clkCount % 6 === 0) tick16();
+    if (b === 0xF9) { tick16(); window.__fbRetroClock && window.__fbRetroClock(6); }
+    else { window.__fbRetroClock && window.__fbRetroClock(1); if (++clkCount % 6 === 0) tick16(); }
   }
   seqBody.addEventListener('pointerdown', e => {
     const b = e.target.closest && e.target.closest('.seq-step, .pad, .mt-cell');
@@ -4974,6 +4974,7 @@ const MIDIManager = (() => {
       <button data-a="copy">\u29c9 COPY</button>
       <button data-a="paste"${canPaste ? '' : ' disabled'}>\u2398 PASTE${clipBoard ? ` <small>from ${trackShort(clipBoard.p)} \u00b7 ${clipBoard.n + 1}</small>` : ''}</button>
       <button data-a="new">\uff0b NEW (EMPTY)</button>
+      <button data-a="retro"${retroOn() ? '' : ' disabled'}>\u23ee RETRO <small>${retroOn() ? 'last played' : 'off - Settings'}</small></button>
       <button data-a="del" class="cm-del">\u2715 DELETE</button>`;
     document.body.appendChild(m);
     const r = c.getBoundingClientRect(), mw = m.offsetWidth, mh = m.offsetHeight;
@@ -4985,6 +4986,7 @@ const MIDIManager = (() => {
       if (!MIDIManager.isConnected()) { clipMsg('Connect the SEQTRAK first.'); closeClipMenu(); return; }
       if (a === 'roll' || a === 'step') { closeClipMenu(); gotoRoll(p, n, a); return; }
       ensureMode();
+      if (a === 'retro') { closeClipMenu(); await retroWrite(p, n); return; }
       if (a === 'copy') {
         MIDIManager.send(SEQTRAK.buildParamData([0x77, 0x01, 0x20], [p, n]));
         clipBoard = { p, n }; clipMsg(`Copied ${trackShort(p)} clip ${n + 1}. Hold another clip to paste.`);
@@ -5023,6 +5025,29 @@ const MIDIManager = (() => {
     clearTimeout(noteT[p]);
     noteT[p] = setTimeout(async () => { if (scanning || busy) return; const n = patSel[p]; if (await clipHasNotes(p)) { setHas(p, n, true); paintHas(); saveCache(); } }, 1500);
   };
+  // v9aj: RETROSPECTIVE RECORD (Settings). While playing, notes played on the unit are kept for the last 8 bars; a clip's
+  // menu then has RETRO, which writes them into that clip. Time comes from the unit's clock (20 ticks per clock pulse).
+  const retroOn = () => { try { return localStorage.getItem('fbRetro') === '1'; } catch (e) { return false; } };
+  const retroBuf = Array.from({ length: 11 }, () => []);
+  let retroClk = 0;
+  window.__fbRetroClock = n => { retroClk += n; };
+  window.__fbRetro = (p, note, vel, on) => {
+    if (p > 10 || !playing || !retroOn()) return;
+    const t = retroClk * 20, b = retroBuf[p];
+    if (on) { b.push({ time: t, note, vel, gate: 0, open: true }); while (b.length && t - b[0].time > 8 * 16 * TPS) b.shift(); }
+    else { for (let i = b.length - 1; i >= 0; i--) if (b[i].open && b[i].note === note) { b[i].gate = Math.max(30, t - b[i].time); b[i].open = false; break; } }
+  };
+  async function retroWrite(p, n) {
+    const b = retroBuf[p].map(e => ({ ...e, gate: e.open || !e.gate ? TPS : e.gate }));
+    if (!b.length) { clipMsg(retroOn() ? 'Nothing played on ' + trackShort(p) + ' yet - play while the unit is running.' : 'Turn on Retrospective record in Settings first.'); return; }
+    const len = Math.max(1, seqLen) * TPS, base = Math.floor(b[0].time / (16 * TPS)) * 16 * TPS;
+    if (patSel[p] !== n) { sendSelects([[p, n]]); await sleep(400); patSel[p] = n; if (p === seqTrack) await loadTrack(); }
+    const notes = b.map(e => ({ time: (e.time - base) % len, note: e.note, vel: e.vel, gate: Math.min(e.gate, len) }));
+    await rollEdit(p, [], notes);
+    retroBuf[p] = [];
+    madeClips.add(p + ':' + n); saveMade(); clipHas[p][n] = true; paintHas();
+    clipMsg('Retro: ' + notes.length + ' note' + (notes.length === 1 ? '' : 's') + ' written into ' + trackShort(p) + ' clip ' + (n + 1) + '.');
+  }
   // v9ai: remember what the last scan found so clips show filled straight away on the next visit
   const saveCache = () => { try { localStorage.setItem('fbClipCache', JSON.stringify(clipHas)); } catch (e) {} };
   try { const c = JSON.parse(localStorage.getItem('fbClipCache') || 'null'); if (Array.isArray(c)) c.forEach((row, p) => row && clipHas[p] && row.forEach((v, n) => { if (n < 6 && typeof v === 'boolean') clipHas[p][n] = v; })); } catch (e) {}
@@ -5828,7 +5853,8 @@ const MIDIManager = (() => {
   // ---- v9p: app settings (kept on this device, not on the SEQTRAK) ----
   const app = document.createElement('div'); app.className = 'section-panel set-panel set-app';
   app.innerHTML = '<div class="section-title" style="color:var(--fb-blue)"><span class="dot" style="background:var(--fb-blue)"></span>CLIP LAUNCH (THIS APP)</div>' +
-    '<div class="set-row"><div class="set-label"><span>Launch on</span><small>when a tapped clip or row starts while playing</small></div><div class="set-ctl" id="set-launchq"></div></div>';
+    '<div class="set-row"><div class="set-label"><span>Launch on</span><small>when a tapped clip or row starts while playing</small></div><div class="set-ctl" id="set-launchq"></div></div>' +
+    '<div class="set-row"><div class="set-label"><span>Retrospective record</span><small>keeps the last 8 bars you play on the SEQTRAK; clip menu > RETRO writes them into that clip</small></div><div class="set-ctl" id="set-retro"></div></div>';
   const lq = app.querySelector('#set-launchq');
   let cur = 'bar'; try { cur = localStorage.getItem('fbLaunchQ') || (localStorage.getItem('fbLaunchQuant') === '0' ? 'now' : 'bar'); } catch (e) {}
   [['now', 'NOW'], ['beat', 'BEAT'], ['bar', '1 BAR'], ['2bar', '2 BARS']].forEach(([v, t]) => {
@@ -5836,6 +5862,9 @@ const MIDIManager = (() => {
     b.onclick = () => { try { localStorage.setItem('fbLaunchQ', v); } catch (e) {} lq.querySelectorAll('button').forEach(x => x.classList.toggle('active', x === b)); };
     lq.appendChild(b);
   });
+  { const rc = app.querySelector('#set-retro'); let on = false; try { on = localStorage.getItem('fbRetro') === '1'; } catch (e) {}
+    [['0', 'OFF'], ['1', 'ON']].forEach(([v, t]) => { const b = document.createElement('button'); b.className = 'set-opt' + ((v === '1') === on ? ' active' : ''); b.textContent = t;
+      b.onclick = () => { try { localStorage.setItem('fbRetro', v); } catch (e) {} rc.querySelectorAll('button').forEach(x => x.classList.toggle('active', x === b)); }; rc.appendChild(b); }); }
   page.appendChild(app);
   // v9s: MIDI LOG - what goes to and comes back from the SEQTRAK, so a screenshot shows what the unit really does
   const lg = document.createElement('div'); lg.className = 'set-sec set-app';
@@ -5882,7 +5911,7 @@ const MIDIManager = (() => {
   foot.textContent = 'Changes go to the unit as you make them and stay there. Greyed rows have not been read from the unit yet. USB / Bluetooth on-off, USB role and Wi-Fi are left out so this app cannot cut itself off.';
   page.appendChild(foot);
   const credit = document.createElement('p'); credit.className = 'fb-credit';
-  credit.innerHTML = '<span class="fb-ver">v9ai</span> \u00b7 Made by <b class="c-fb">Fullban</b> \u00b7 built with <b class="c-cl">Claude</b>';
+  credit.innerHTML = '<span class="fb-ver">v9aj</span> \u00b7 Made by <b class="c-fb">Fullban</b> \u00b7 built with <b class="c-cl">Claude</b>';
   page.appendChild(credit);
 
   // ---- read: paced Parameter Requests ----
@@ -5956,12 +5985,13 @@ const MIDIManager = (() => {
   window.__fbVizIn = d => {
     const st = d[0] & 0xF0, ch = d[0] & 0x0F;
     if (st === 0x90 && d[2] > 0 && ch < N) {
-      try { window.__fbNoteSeen && window.__fbNoteSeen(ch); } catch (e) {}
+      try { window.__fbNoteSeen && window.__fbNoteSeen(ch); window.__fbRetro && window.__fbRetro(ch, d[1], d[2], true); } catch (e) {}
       const v = 0.35 + 0.65 * (d[2] / 127);
       level[ch] = Math.max(level[ch], v); peak[ch] = Math.max(peak[ch], v);
       held[ch]++; hold[ch] = v * 0.8;
       if (!seen) { seen = true; hint.textContent = ''; }
     } else if ((st === 0x80 || (st === 0x90 && d[2] === 0)) && ch < N) {
+      try { window.__fbRetro && window.__fbRetro(ch, d[1], 0, false); } catch (e) {}
       held[ch] = Math.max(0, held[ch] - 1);
     } else if (d[0] === 0xFA) { clk = 0; beat = 1; held.fill(0); }
     else if (d[0] === 0xFC) { held.fill(0); }
