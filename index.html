@@ -887,6 +887,10 @@ button { touch-action: manipulation; }
 .chd-block small { font-size: 8px; opacity: .85; white-space: nowrap; }
 
 /* piano roll */
+.pr-scr { flex: 1; min-height: 0; overflow-x: auto; overflow-y: hidden; display: flex; }
+.pr-inner { display: flex; flex-direction: column; gap: 4px; min-width: 100%; flex: none; }
+.pr-inner .pr-keys { position: sticky; left: 0; z-index: 3; }
+.pr-inner .pr-area { overflow: visible; }
 .pr { display: flex; flex-direction: column; gap: 4px; flex: 1; min-height: 0; }
 .pr-tb { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .pr-lbl { font-size: 9px; font-weight: 800; letter-spacing: 1px; color: #6f7f92; }
@@ -4518,11 +4522,52 @@ const MIDIManager = (() => {
   }, true);
 
   // ======================= PIANO ROLL (MPC style) =======================
-  const pr = { tool: 'draw', grid: 120, len: 120, lowest: 48, rows: 36, snap: true, sel: new Set(), vel: 100, clip: null, pending: null, selBox: null };
+  const pr = { tool: 'draw', grid: 120, len: 120, lowest: 48, rows: 36, snap: true, sel: new Set(), vel: 100, clip: null, pending: null, selBox: null, zx: 1 };
   window.addEventListener('keydown', e => { if (e.key === 'Escape' && pr.pending) { pr.pending = null; renderSeq(); } });
   const PR_HINT = 'LEFT-click adds a note (drag moves it). RIGHT-click deletes a note. MIDDLE-drag highlights notes; right-click the highlight for DELETE / COPY / PASTE / MOVE. TOUCH: a long-press does what right/middle-click does (on a note = delete; on empty then drag = highlight; on the highlight = menu).';
   function inScale(n) { const sc = SCALES[cs.scale] || SCALES.Major; return sc.includes(((n - cs.key) % 12 + 12) % 12); }
   function snapPitch(n) { if (!pr.snap) return n; for (let d = 0; d < 12; d++) { if (inScale(n - d)) return n - d; if (inScale(n + d)) return n + d; } return n; }
+  // ---- v9an: pinch zoom on the piano roll (spread sideways = zoom time, spread up/down = fewer, bigger pitch rows) ----
+  function setZoomX(z, clientX) {
+    const scr = seqBody.querySelector('.pr-scr'), inner = seqBody.querySelector('.pr-inner'); if (!scr || !inner) return;
+    z = Math.max(1, Math.min(8, z)); if (Math.abs(z - pr.zx) < 0.001) return;
+    const r = scr.getBoundingClientRect(), mid = (clientX == null ? r.left + r.width / 2 : clientX) - r.left;
+    const frac = (scr.scrollLeft + mid) / inner.offsetWidth;
+    pr.zx = z; inner.style.width = `calc(46px + (100% - 46px) * ${z})`;
+    scr.scrollLeft = frac * inner.offsetWidth - mid;
+  }
+  const pinchPts = new Map(); let pinch = null;
+  const inRoll = e => e.target && e.target.closest && e.target.closest('.pr-scr');
+  seqBody.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'mouse' || !inRoll(e)) return;
+    pinchPts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinchPts.size === 2) {
+      const [a, b] = [...pinchPts.values()];
+      pinch = { dx0: Math.abs(a.x - b.x), dy0: Math.abs(a.y - b.y), zx0: pr.zx, rows0: pr.rows, low0: pr.lowest, rows: pr.rows };
+      const g = seqBody.querySelector('.pr-grid'); if (g) g.dispatchEvent(new Event('fbpinch'));
+    }
+    if (pinch) e.stopPropagation();
+  }, true);
+  seqBody.addEventListener('pointermove', e => {
+    if (!pinchPts.has(e.pointerId)) return;
+    pinchPts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (!pinch || pinchPts.size < 2) return;
+    e.stopPropagation();
+    const [a, b] = [...pinchPts.values()], dx = Math.abs(a.x - b.x), dy = Math.abs(a.y - b.y);
+    if (pinch.dx0 > 30) setZoomX(pinch.zx0 * dx / pinch.dx0, (a.x + b.x) / 2);
+    if (pinch.dy0 > 30) pinch.rows = Math.max(12, Math.min(60, Math.round(pinch.rows0 * pinch.dy0 / Math.max(10, dy))));
+  }, true);
+  const pinchEnd = e => {
+    if (!pinchPts.has(e.pointerId)) return;
+    pinchPts.delete(e.pointerId);
+    if (pinch) { e.stopPropagation(); }
+    if (pinch && pinchPts.size === 0) {
+      const pc = pinch; pinch = null;
+      if (pc.rows !== pr.rows) { const c = pc.low0 + pc.rows0 / 2; pr.rows = pc.rows; pr.lowest = Math.max(0, Math.min(127 - pr.rows, Math.round(c - pr.rows / 2))); renderSeq(); }
+    }
+  };
+  seqBody.addEventListener('pointerup', pinchEnd, true);
+  seqBody.addEventListener('pointercancel', pinchEnd, true);
   function renderRoll() {
     const p = seqTrack, tk = SEQTRAK.TRACKS[p];
     if (!usesRoll(p)) { seqMsg.textContent = 'The piano roll works on SYNTH-type tracks (SYNTH 1/2, DX, SAMPLER, or a drum track re-typed to SYNTH). Use STEP for drum tracks.'; return; }
@@ -4718,6 +4763,7 @@ const MIDIManager = (() => {
         rollEdit(p, [], [{ time: Math.min(l.c.t, total - 1), note: n, vel: pr.vel, gate: pr.len - 10 }]);
       }
     });
+    grid.addEventListener('fbpinch', () => { clearTimeout(lp && lp.timer); lp = null; drag = null; if (band) { band.el.remove(); band = null; } clearGhost(); if (pr.pending && pr.pending.off) pr.pending = null; });
     grid.addEventListener('pointercancel', () => { clearGhost(); if (pr.pending && pr.pending.off) pr.pending = null; if (lp) { clearTimeout(lp.timer); lp = null; } });
     grid.addEventListener('pointerdown', ev => {
       if (busy) return;
@@ -4795,8 +4841,10 @@ const MIDIManager = (() => {
     const ruler = document.createElement('div'); ruler.className = 'pr-ruler';
     ruler.style.gridTemplateColumns = `repeat(${seqLen}, 1fr)`;
     for (let s = 0; s < seqLen; s++) { const c = document.createElement('span'); c.textContent = s % 4 === 0 ? (s / 4 + 1) : ''; ruler.appendChild(c); }
-    wrap.appendChild(ruler);
-    wrap.appendChild(area);
+    // v9an: pinch / ctrl+wheel zoom - the roll sits in a scroller; zooming in widens the inner block (ruler, notes, velocity stay lined up)
+    const scr = document.createElement('div'); scr.className = 'pr-scr';
+    const inner = document.createElement('div'); inner.className = 'pr-inner'; inner.style.width = `calc(46px + (100% - 46px) * ${pr.zx})`;
+    inner.append(ruler, area);
     // velocity lane
     const vl = document.createElement('div'); vl.className = 'pr-vel';
     evs.forEach(e => {
@@ -4813,7 +4861,8 @@ const MIDIManager = (() => {
     });
     const vlab = document.createElement('div'); vlab.className = 'pr-vlab'; vlab.textContent = 'VELOCITY';
     vl.appendChild(vlab);
-    wrap.appendChild(vl);
+    inner.appendChild(vl); scr.appendChild(inner); wrap.appendChild(scr);
+    scr.addEventListener('wheel', ev => { if (!ev.ctrlKey) return; ev.preventDefault(); setZoomX(pr.zx * (ev.deltaY < 0 ? 1.25 : 0.8), ev.clientX); }, { passive: false });
     seqBody.appendChild(wrap);
     // start scrolled so the notes are in view
     if (evs.length && !pr.autoScrolled) {
@@ -5934,7 +5983,7 @@ const MIDIManager = (() => {
   foot.textContent = 'Changes go to the unit as you make them and stay there. Greyed rows have not been read from the unit yet. USB / Bluetooth on-off, USB role and Wi-Fi are left out so this app cannot cut itself off.';
   page.appendChild(foot);
   const credit = document.createElement('p'); credit.className = 'fb-credit';
-  credit.innerHTML = '<span class="fb-ver">v9am</span> \u00b7 Made by <b class="c-fb">Fullban</b> \u00b7 built with <b class="c-cl">Claude</b>';
+  credit.innerHTML = '<span class="fb-ver">v9an</span> \u00b7 Made by <b class="c-fb">Fullban</b> \u00b7 built with <b class="c-cl">Claude</b>';
   page.appendChild(credit);
 
   // ---- read: paced Parameter Requests ----
