@@ -4543,7 +4543,7 @@ const MIDIManager = (() => {
     pinchPts.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pinchPts.size === 2) {
       const [a, b] = [...pinchPts.values()];
-      pinch = { dx0: Math.abs(a.x - b.x), dy0: Math.abs(a.y - b.y), zx0: pr.zx, rows0: pr.rows, low0: pr.lowest, rows: pr.rows };
+      pinch = { dx0: Math.abs(a.x - b.x), dy0: Math.abs(a.y - b.y), zx0: pr.zx, rows0: pr.rows, low0: pr.lowest, rows: pr.rows, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
       const g = seqBody.querySelector('.pr-grid'); if (g) g.dispatchEvent(new Event('fbpinch'));
     }
     if (pinch) e.stopPropagation();
@@ -4555,6 +4555,19 @@ const MIDIManager = (() => {
     e.stopPropagation();
     const [a, b] = [...pinchPts.values()], dx = Math.abs(a.x - b.x), dy = Math.abs(a.y - b.y);
     if (pinch.dx0 > 30) setZoomX(pinch.zx0 * dx / pinch.dx0, (a.x + b.x) / 2);
+    // v9ao: two fingers moving together pan the view - sideways scrolls time, up/down shifts the pitch range
+    const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2, scr = seqBody.querySelector('.pr-scr');
+    if (scr) scr.scrollLeft -= mx - pinch.mx;
+    pinch.mx = mx;
+    const g = seqBody.querySelector('.pr-grid'), rowH = g ? g.getBoundingClientRect().height / pr.rows : 0;
+    if (rowH) {
+      const steps = Math.round((my - pinch.my) / rowH);
+      if (steps) {
+        const lo = Math.max(0, Math.min(127 - pr.rows, pr.lowest + steps));
+        pinch.my += steps * rowH;
+        if (lo !== pr.lowest) { pr.lowest = lo; pinch.low0 = lo; const sl = scr ? scr.scrollLeft : 0; renderSeq(); const ns = seqBody.querySelector('.pr-scr'); if (ns) ns.scrollLeft = sl; }
+      }
+    }
     if (pinch.dy0 > 30) pinch.rows = Math.max(12, Math.min(60, Math.round(pinch.rows0 * pinch.dy0 / Math.max(10, dy))));
   }, true);
   const pinchEnd = e => {
@@ -4563,7 +4576,7 @@ const MIDIManager = (() => {
     if (pinch) { e.stopPropagation(); }
     if (pinch && pinchPts.size === 0) {
       const pc = pinch; pinch = null;
-      if (pc.rows !== pr.rows) { const c = pc.low0 + pc.rows0 / 2; pr.rows = pc.rows; pr.lowest = Math.max(0, Math.min(127 - pr.rows, Math.round(c - pr.rows / 2))); renderSeq(); }
+      if (pc.rows !== pr.rows) { const c = pc.low0 + pc.rows0 / 2; pr.rows = pc.rows; pr.lowest = Math.max(0, Math.min(127 - pr.rows, Math.round(c - pr.rows / 2))); const sl = (seqBody.querySelector('.pr-scr') || {}).scrollLeft || 0; renderSeq(); const ns = seqBody.querySelector('.pr-scr'); if (ns) ns.scrollLeft = sl; }
     }
   };
   seqBody.addEventListener('pointerup', pinchEnd, true);
@@ -4862,7 +4875,7 @@ const MIDIManager = (() => {
     const vlab = document.createElement('div'); vlab.className = 'pr-vlab'; vlab.textContent = 'VELOCITY';
     vl.appendChild(vlab);
     inner.appendChild(vl); scr.appendChild(inner); wrap.appendChild(scr);
-    scr.addEventListener('wheel', ev => { if (!ev.ctrlKey) return; ev.preventDefault(); setZoomX(pr.zx * (ev.deltaY < 0 ? 1.25 : 0.8), ev.clientX); }, { passive: false });
+    scr.addEventListener('wheel', ev => { ev.preventDefault(); if (ev.ctrlKey) setZoomX(pr.zx * (ev.deltaY < 0 ? 1.25 : 0.8), ev.clientX); else if (ev.shiftKey) scr.scrollLeft += ev.deltaY; else { const lo = Math.max(0, Math.min(127 - pr.rows, pr.lowest + (ev.deltaY < 0 ? 2 : -2))); if (lo !== pr.lowest) { pr.lowest = lo; const sl = scr.scrollLeft; renderSeq(); const ns = seqBody.querySelector('.pr-scr'); if (ns) ns.scrollLeft = sl; } } }, { passive: false });
     seqBody.appendChild(wrap);
     // start scrolled so the notes are in view
     if (evs.length && !pr.autoScrolled) {
@@ -5983,7 +5996,7 @@ const MIDIManager = (() => {
   foot.textContent = 'Changes go to the unit as you make them and stay there. Greyed rows have not been read from the unit yet. USB / Bluetooth on-off, USB role and Wi-Fi are left out so this app cannot cut itself off.';
   page.appendChild(foot);
   const credit = document.createElement('p'); credit.className = 'fb-credit';
-  credit.innerHTML = '<span class="fb-ver">v9an</span> \u00b7 Made by <b class="c-fb">Fullban</b> \u00b7 built with <b class="c-cl">Claude</b>';
+  credit.innerHTML = '<span class="fb-ver">v9ao</span> \u00b7 Made by <b class="c-fb">Fullban</b> \u00b7 built with <b class="c-cl">Claude</b>';
   page.appendChild(credit);
 
   // ---- read: paced Parameter Requests ----
