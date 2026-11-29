@@ -4906,7 +4906,8 @@ const MIDIManager = (() => {
   }
   // the clips, under the mixer: one column per strip (they line up), scene buttons under MAIN
   // v9v: double-tap a clip or a scene button = launch it AND start playing if the unit is stopped
-  function dblTap(el) { const t = Date.now(), is = el._tap && t - el._tap < 400; el._tap = is ? 0 : t; return !!is; }
+  const tapAt = {};   // v9ak: kept outside the buttons - the grid redraws when a clip press changes track, which lost the first tap
+  function dblTap(el) { const k = el.dataset ? el.dataset.track + ':' + el.dataset.pat : 'x', t = Date.now(), is = tapAt[k] && t - tapAt[k] < 400; tapAt[k] = is ? 0 : t; return !!is; }
   function playIfStopped() { if (playing) return; setTimeout(() => { if (playing) return; MIDIManager.send(new Uint8Array([0xFA])); playStep = 0; clkCount = 0; setPlaying(true); }, 80); }
   function renderClips() {
     launchGrid.innerHTML = '';
@@ -5028,25 +5029,34 @@ const MIDIManager = (() => {
   // v9aj: RETROSPECTIVE RECORD (Settings). While playing, notes played on the unit are kept for the last 8 bars; a clip's
   // menu then has RETRO, which writes them into that clip. Time comes from the unit's clock (20 ticks per clock pulse).
   const retroOn = () => { try { return localStorage.getItem('fbRetro') === '1'; } catch (e) { return false; } };
-  const retroBuf = Array.from({ length: 11 }, () => []);
+  const retroBuf = {};                                   // per track AND clip: 'p:pat' -> notes
   let retroClk = 0;
   window.__fbRetroClock = n => { retroClk += n; };
   window.__fbRetro = (p, note, vel, on) => {
     if (p > 10 || !playing || !retroOn()) return;
-    const t = retroClk * 20, b = retroBuf[p];
+    const t = retroClk * 20, k = p + ':' + patSel[p], b = retroBuf[k] || (retroBuf[k] = []);
     if (on) { b.push({ time: t, note, vel, gate: 0, open: true }); while (b.length && t - b[0].time > 8 * 16 * TPS) b.shift(); }
     else { for (let i = b.length - 1; i >= 0; i--) if (b[i].open && b[i].note === note) { b[i].gate = Math.max(30, t - b[i].time); b[i].open = false; break; } }
   };
   async function retroWrite(p, n) {
-    const b = retroBuf[p].map(e => ({ ...e, gate: e.open || !e.gate ? TPS : e.gate }));
-    if (!b.length) { clipMsg(retroOn() ? 'Nothing played on ' + trackShort(p) + ' yet - play while the unit is running.' : 'Turn on Retrospective record in Settings first.'); return; }
-    const len = Math.max(1, seqLen) * TPS, base = Math.floor(b[0].time / (16 * TPS)) * 16 * TPS;
-    if (patSel[p] !== n) { sendSelects([[p, n]]); await sleep(400); patSel[p] = n; if (p === seqTrack) await loadTrack(); }
-    const notes = b.map(e => ({ time: (e.time - base) % len, note: e.note, vel: e.vel, gate: Math.min(e.gate, len) }));
-    await rollEdit(p, [], notes);
-    retroBuf[p] = [];
-    madeClips.add(p + ':' + n); saveMade(); clipHas[p][n] = true; paintHas();
-    clipMsg('Retro: ' + notes.length + ' note' + (notes.length === 1 ? '' : 's') + ' written into ' + trackShort(p) + ' clip ' + (n + 1) + '.');
+    const k = p + ':' + n;
+    let b = (retroBuf[k] || []).map(e => ({ ...e, gate: e.open || !e.gate ? TPS : e.gate }));
+    if (!b.length) { clipMsg(retroOn() ? 'Nothing played on ' + trackShort(p) + ' clip ' + (n + 1) + ' yet - play on it while the unit is running.' : 'Turn on Retrospective record in Settings first.'); return; }
+    const BAR = 16 * TPS, last = b.reduce((m, e) => Math.max(m, e.time + e.gate), 0);
+    let base = Math.floor(b[0].time / BAR) * BAR;
+    let bars = Math.ceil((last - base) / BAR);                       // runs to the end of the last bar played in
+    if (bars > 8) { base += (bars - 8) * BAR; bars = 8; b = b.filter(e => e.time >= base); }
+    if (!b.length) return;
+    const newLen = Math.max(1, bars) * 16;
+    if (patSel[p] !== n) { sendSelects([[p, n]]); await sleep(400); patSel[p] = n; }
+    MIDIManager.send(SEQTRAK.buildParamData(SEQTRAK.PATTERN_STEPS(p, n), [(newLen >> 7) & 0x7F, newLen & 0x7F]));
+    trackLen[p] = newLen; if (p === seqTrack) seqLen = newLen;
+    await sleep(200);
+    if (p === seqTrack) await loadTrack();
+    await rollEdit(p, [], b.map(e => ({ time: e.time - base, note: e.note, vel: e.vel, gate: Math.min(e.gate, bars * BAR) })));
+    retroBuf[k] = [];
+    madeClips.add(k); saveMade(); clipHas[p][n] = true; paintHas();
+    clipMsg('Retro: ' + b.length + ' note' + (b.length === 1 ? '' : 's') + ', ' + bars + ' bar' + (bars === 1 ? '' : 's') + ' written into ' + trackShort(p) + ' clip ' + (n + 1) + '.');
   }
   // v9ai: remember what the last scan found so clips show filled straight away on the next visit
   const saveCache = () => { try { localStorage.setItem('fbClipCache', JSON.stringify(clipHas)); } catch (e) {} };
@@ -5911,7 +5921,7 @@ const MIDIManager = (() => {
   foot.textContent = 'Changes go to the unit as you make them and stay there. Greyed rows have not been read from the unit yet. USB / Bluetooth on-off, USB role and Wi-Fi are left out so this app cannot cut itself off.';
   page.appendChild(foot);
   const credit = document.createElement('p'); credit.className = 'fb-credit';
-  credit.innerHTML = '<span class="fb-ver">v9aj</span> \u00b7 Made by <b class="c-fb">Fullban</b> \u00b7 built with <b class="c-cl">Claude</b>';
+  credit.innerHTML = '<span class="fb-ver">v9ak</span> \u00b7 Made by <b class="c-fb">Fullban</b> \u00b7 built with <b class="c-cl">Claude</b>';
   page.appendChild(credit);
 
   // ---- read: paced Parameter Requests ----
