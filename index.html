@@ -4908,10 +4908,28 @@ const MIDIManager = (() => {
     });
   });
   const recBtn = document.getElementById('seq-rec');
+  // v9q: step light fallback. The XL bridge does not pass the SEQTRAK's clock on, so while playing with no ticks arriving
+  // the light runs from the tempo (BPM box) counted from Play. Real ticks win whenever they arrive.
+  let freeT = null;
+  function startFree() {
+    if (freeT) return;
+    try { MIDIManager.send(new Uint8Array([0xF0, 0x43, 0x30, 0x7F, 0x1C, 0x0C, 0x30, 0x40, 0x76, 0xF7])); } catch (e) {}   // refresh the BPM box
+    freeT = setInterval(() => {
+      if (!playing || !playT0) return;
+      const now = performance.now();
+      if (lastTickAt && now - lastTickAt < 450) return;
+      const bi = document.getElementById('seq-bpm-input');
+      const ms = 15000 / Math.max(20, Math.min(300, parseInt(bi && bi.value, 10) || 130));
+      const step = Math.floor((now - playT0) / ms);
+      if (step !== playStep) { playStep = step; if (launchVisible()) paintPlayhead(); }
+    }, 20);
+  }
+  function stopFree() { clearInterval(freeT); freeT = null; }
   function setPlaying(v) {
     if (v && !playing) playT0 = performance.now();
     if (!v) { playT0 = 0; lastTickAt = 0; }
     playing = v;
+    if (v) startFree(); else stopFree();
     { const lg = document.getElementById('launch-grid'); if (lg) lg.classList.toggle('is-playing', v); }
     document.querySelectorAll('.seq-play, #seq-play').forEach(b => b.classList.toggle('on', v));
     if (!v && recOn) { recOn = false; recBtn.classList.remove('on'); }
