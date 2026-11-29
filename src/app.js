@@ -1671,6 +1671,21 @@
     recBtn.classList.toggle('on', recOn);
     sendDef(SEQTRAK.RECORDING, recOn ? 1 : 0);                                      // verified 01 10 21 (writable while playing)
   });
+  // TAP tempo: tap the TAP button in time; average of the last 6 taps, resets after 2 s idle
+  (function(){
+    const tb = document.getElementById('seq-bpm-tap'); if (!tb) return;
+    let taps = [];
+    tb.addEventListener('click', () => {
+      const now = performance.now();
+      if (taps.length && now - taps[taps.length-1] > 2000) taps = [];
+      taps.push(now); if (taps.length > 7) taps.shift();
+      if (taps.length < 2) { tb.textContent = 'TAP'; return; }
+      const bpm = Math.max(20, Math.min(300, Math.round(60000 / ((taps[taps.length-1] - taps[0]) / (taps.length-1)))));
+      const bi = document.getElementById('seq-bpm-input'); bi.value = bpm;
+      MIDIManager.send(SEQTRAK.buildParamData([0x30, 0x40, 0x76], [(bpm >> 7) & 0x7F, bpm & 0x7F]));
+      tb.textContent = 'TAP ' + bpm;
+    });
+  })();
   document.getElementById('seq-bpm-input').addEventListener('change', e => {
     const bpm = Math.max(5, Math.min(300, parseInt(e.target.value) || 120));
     MIDIManager.send(SEQTRAK.buildParamData([0x30, 0x40, 0x76], [(bpm >> 7) & 0x7F, bpm & 0x7F]));   // 02-sysex-format example
