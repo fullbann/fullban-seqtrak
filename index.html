@@ -4917,7 +4917,7 @@ const MIDIManager = (() => {
         c.className = 'lr-clip' + (patSel[p] === n ? ' on' : '') + (clipHas[p][n] === true ? ' has' : clipHas[p][n] === false ? ' empty' : '');
         c.dataset.track = p; c.dataset.pat = n; c.style.setProperty('--kc', tk.color);
         c.innerHTML = `<span>${n + 1}</span>`;
-        c.onclick = () => { if (c._held) { c._held = false; return; } launchClip(p, n); if (dblTap(c)) playIfStopped(); };
+        c.onclick = () => { if (c._held) { c._held = false; return; } launchClip(p, n); if (dblTap(c)) { if (clipHas[p][n] !== true) { madeClips.add(p + ':' + n); saveMade(); clipHas[p][n] = true; paintHas(); } playIfStopped(); } };
         holdMenu(c, p, n);
         r.appendChild(c);
       });
@@ -4995,7 +4995,6 @@ const MIDIManager = (() => {
         clipMsg(`Pasted into ${trackShort(p)} clip ${n + 1}.`);
         await sleep(300); afterClipChange(p, n);
       } else if (a === 'new' || a === 'del') {
-        if (a === 'del' && !b.classList.contains('sure')) { b.classList.add('sure'); b.innerHTML = '\u2715 TAP AGAIN TO DELETE'; return; }
         MIDIManager.send(SEQTRAK.buildParam([0x01, 0x10 | p, 0x37], n));
         if (a === 'new') { madeClips.add(p + ':' + n); clipHas[p][n] = true; } else { madeClips.delete(p + ':' + n); clipHas[p][n] = false; }
         saveMade();
@@ -5010,13 +5009,23 @@ const MIDIManager = (() => {
   // pattern be read while it is the selected one, so the scan steps every track through its six patterns and
   // puts the selection back - only while stopped, or you would hear it.
   const clipHas = Array.from({ length: 11 }, () => new Array(6).fill(null));
-  // v9ah: a clip made with NEW (or pasted into) counts as created and is drawn highlighted whether or not it holds notes yet
+  // v9ai: a clip made with NEW (or pasted into) counts as created and is drawn highlighted whether or not it holds notes yet
   const madeClips = new Set(); try { JSON.parse(localStorage.getItem('fbMadeClips') || '[]').forEach(k => madeClips.add(k)); } catch (e) {}
   madeClips.forEach(k => { const [mp, mn] = k.split(':').map(Number); if (clipHas[mp] && mn < 6) clipHas[mp][mn] = true; });
   const saveMade = () => { try { localStorage.setItem('fbMadeClips', JSON.stringify([...madeClips])); } catch (e) {} };
   function setHas(p, n, v) { clipHas[p][n] = (v || madeClips.has(p + ':' + n)) ? true : v; }
   let scanning = false, scanAuto = false, scanMsg = '';
   function paintScanMsg() { const m = document.getElementById('clip-scan-msg'); if (m) m.textContent = scanMsg; }
+  // v9ai: a note played on the unit makes its clip show as filled (checked once the playing pauses)
+  const noteT = {};
+  window.__fbNoteSeen = p => {
+    if (p > 10 || scanning || clipHas[p][patSel[p]] === true || !MIDIManager.isConnected()) return;
+    clearTimeout(noteT[p]);
+    noteT[p] = setTimeout(async () => { if (scanning || busy) return; const n = patSel[p]; if (await clipHasNotes(p)) { setHas(p, n, true); paintHas(); saveCache(); } }, 1500);
+  };
+  // v9ai: remember what the last scan found so clips show filled straight away on the next visit
+  const saveCache = () => { try { localStorage.setItem('fbClipCache', JSON.stringify(clipHas)); } catch (e) {} };
+  try { const c = JSON.parse(localStorage.getItem('fbClipCache') || 'null'); if (Array.isArray(c)) c.forEach((row, p) => row && clipHas[p] && row.forEach((v, n) => { if (n < 6 && typeof v === 'boolean') clipHas[p][n] = v; })); } catch (e) {}
   function paintHas() {
     launchGrid.querySelectorAll('.lr-clip').forEach(c => {
       const v = clipHas[+c.dataset.track][+c.dataset.pat];
@@ -5049,7 +5058,7 @@ const MIDIManager = (() => {
         sendSelects(SEQTRAK.TRACKS.map((t, p) => [p, n]));
         await sleep(380);
         for (let p = 0; p < 11 && !playing; p++) { setHas(p, n, await clipHasNotes(p)); }
-        paintHas();
+        paintHas(); saveCache();
       }
       scanMsg = playing ? 'Scan stopped (playback started).' : '';
     } finally {
@@ -5084,7 +5093,7 @@ const MIDIManager = (() => {
   }
   function launchClip(p, n) {
     ensureMode();
-    if (p !== selTrack) selectTrack(p);   // v9ah: pressing a clip makes its track the current one (app + unit)
+    if (p !== selTrack) selectTrack(p);   // v9ai: pressing a clip makes its track the current one (app + unit)
     const c = launchGrid.querySelector(`.lr-clip[data-track="${p}"][data-pat="${n}"]`);
     if (c) c.classList.add('queued');
     queueLaunch([[p, n]]);
@@ -5873,7 +5882,7 @@ const MIDIManager = (() => {
   foot.textContent = 'Changes go to the unit as you make them and stay there. Greyed rows have not been read from the unit yet. USB / Bluetooth on-off, USB role and Wi-Fi are left out so this app cannot cut itself off.';
   page.appendChild(foot);
   const credit = document.createElement('p'); credit.className = 'fb-credit';
-  credit.innerHTML = '<span class="fb-ver">v9ah</span> \u00b7 Made by <b class="c-fb">Fullban</b> \u00b7 built with <b class="c-cl">Claude</b>';
+  credit.innerHTML = '<span class="fb-ver">v9ai</span> \u00b7 Made by <b class="c-fb">Fullban</b> \u00b7 built with <b class="c-cl">Claude</b>';
   page.appendChild(credit);
 
   // ---- read: paced Parameter Requests ----
@@ -5947,6 +5956,7 @@ const MIDIManager = (() => {
   window.__fbVizIn = d => {
     const st = d[0] & 0xF0, ch = d[0] & 0x0F;
     if (st === 0x90 && d[2] > 0 && ch < N) {
+      try { window.__fbNoteSeen && window.__fbNoteSeen(ch); } catch (e) {}
       const v = 0.35 + 0.65 * (d[2] / 127);
       level[ch] = Math.max(level[ch], v); peak[ch] = Math.max(peak[ch], v);
       held[ch]++; hold[ch] = v * 0.8;
