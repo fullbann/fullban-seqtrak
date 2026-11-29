@@ -1794,6 +1794,7 @@
     const m = document.createElement('div'); m.className = 'clip-menu';
     const canPaste = clipBoard && kindOf(clipBoard.p) === kindOf(p) && !(clipBoard.p === p && clipBoard.n === n);
     m.innerHTML = `<div class="cm-t">CLIP ${n + 1} \u00b7 ${trackShort(p)}</div>
+      <div class="cm-len"><span>LENGTH</span><button data-len="16" title="1 bar = 16 steps">1</button><button data-len="32" title="2 bars = 32 steps">2</button><button data-len="64" title="4 bars = 64 steps">4</button><button data-len="128" title="8 bars = 128 steps">8</button><span>BARS</span></div>
       <button data-a="copy">\u29c9 COPY</button>
       <button data-a="paste"${canPaste ? '' : ' disabled'}>\u2398 PASTE${clipBoard ? ` <small>from ${trackShort(clipBoard.p)} \u00b7 ${clipBoard.n + 1}</small>` : ''}</button>
       <button data-a="new">\uff0b NEW (EMPTY)</button>
@@ -1807,6 +1808,13 @@
       const a = b.dataset.a;
       if (!MIDIManager.isConnected()) { clipMsg('Connect the SEQTRAK first.'); closeClipMenu(); return; }
       ensureMode();
+      if (b.dataset.len) {                                   // v9q: set this clip's length (16 steps = 1 bar)
+        const L = +b.dataset.len;
+        MIDIManager.send(SEQTRAK.buildParamData(SEQTRAK.PATTERN_STEPS(p, n), [(L >> 7) & 0x7F, L & 0x7F]));
+        clipMsg(`${trackShort(p)} clip ${n + 1} is now ${L / 16} bar${L > 16 ? 's' : ''} (${L} steps).`);
+        if (p === seqTrack && patSel[p] === n) { seqLen = L; document.querySelectorAll('.len-btn').forEach(x => x.classList.toggle('active', +x.dataset.len === L)); renderSeq(); readSteps(); }
+        closeClipMenu(); return;
+      }
       if (a === 'copy') {
         MIDIManager.send(SEQTRAK.buildParamData([0x77, 0x01, 0x20], [p, n]));
         clipBoard = { p, n }; clipMsg(`Copied ${trackShort(p)} clip ${n + 1}. Hold another clip to paste.`);

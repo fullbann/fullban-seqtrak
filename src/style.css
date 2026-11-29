@@ -1184,6 +1184,10 @@ button { touch-action: manipulation; }
 .clip-menu button:hover, .clip-menu button:active { background: #243244; }
 .clip-menu button:disabled { opacity: .35; cursor: default; background: none; }
 .clip-menu .cm-del { color: #ff6b6b; }
+.clip-menu .cm-len { display: flex; align-items: center; gap: 4px; padding: 4px 8px 8px; }
+.clip-menu .cm-len span { font-size: 10px; letter-spacing: 1.2px; color: #8fa2b6; font-weight: 800; }
+.clip-menu .cm-len button { text-align: center; min-width: 34px; padding: 9px 0; background: #243244; border: 1px solid #3a4b60; font-size: 14px; }
+.clip-menu .cm-len button:hover, .clip-menu .cm-len button:active { background: #2d8cf0; border-color: #2d8cf0; }
 .clip-menu .cm-del.sure { background: #5a1c22; color: #fff; }
 .set-app { margin-top: 8px; }
 .lr-clip { -webkit-touch-callout: none; user-select: none; }
