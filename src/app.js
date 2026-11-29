@@ -176,6 +176,51 @@
     const i = ((k < 0 ? (d > 0 ? -1 : 0) : k) + d + 100) % 100;
     setM1Target(p); loadM1(M1_SOUNDS.getById(i));
   }
+  // ---- v9p: change a drum track's type from its mixer strip (01 33 00 part type; wire 1 DRUM, 2 SYNTH, 3 DRUM KIT).
+  // DRUM and SYNTH verified on hardware (seqtrak-docs 13); DRUM KIT from the official app. It wipes that track's pattern. ----
+  let typeMenuEl = null;
+  function closeTypeMenu() { if (typeMenuEl) { typeMenuEl.remove(); typeMenuEl = null; } }
+  document.addEventListener('pointerdown', e => { if (typeMenuEl && !typeMenuEl.contains(e.target)) closeTypeMenu(); }, true);
+  function openTypeMenu(anchor, p) {
+    closeTypeMenu();
+    const m = document.createElement('div'); m.className = 'clip-menu type-menu';
+    const opts = [[1, 'DRUM', 'one drum sound'], [3, 'DRUM KIT', '7 drum sounds on one track'], [2, 'SYNTH', 'play notes - AWM2 or M1']];
+    m.innerHTML = `<div class="cm-t">TRACK ${p + 1} \u00b7 CHANGE TO</div>` +
+      opts.map(([t, n, d]) => `<button data-t="${t}"${trackType[p] === t ? ' class="cur" disabled' : ''}>${trackType[p] === t ? '\u2713 ' : ''}${n} <small>${d}</small></button>`).join('') +
+      `<div class="tm-warn">Changing wipes this track's pattern.</div>`;
+    document.body.appendChild(m);
+    const r = anchor.getBoundingClientRect(), mw = m.offsetWidth, mh = m.offsetHeight;
+    m.style.left = Math.max(6, Math.min(innerWidth - mw - 6, r.left + r.width / 2 - mw / 2)) + 'px';
+    m.style.top = (r.bottom + mh + 6 < innerHeight ? r.bottom + 4 : Math.max(6, r.top - mh - 4)) + 'px';
+    typeMenuEl = m;
+    m.querySelectorAll('button[data-t]').forEach(b => b.onclick = () => {
+      const t = +b.dataset.t;
+      if (!MIDIManager.isConnected()) { b.innerHTML = 'Connect the SEQTRAK first'; return; }
+      if (playing) { b.innerHTML = 'Stop playback first'; return; }
+      if (!b.classList.contains('sure')) {
+        m.querySelectorAll('button.sure').forEach(x => { x.classList.remove('sure'); });
+        b.classList.add('sure'); b.innerHTML = `TAP AGAIN: make it ${opts.find(o => o[0] === t)[1]}`; return;
+      }
+      m.querySelectorAll('button[data-t]').forEach(x => x.disabled = true);
+      b.innerHTML = 'Changing... (up to 5 s)';
+      const ack = waitKey('sx:013301', 6000);
+      MIDIManager.send(SEQTRAK.buildParamData([0x01, 0x33, 0x00], [p, t]));
+      ack.then(async d => {
+        const code = d && d.length >= 2 ? d[1] : null;
+        if (code === 0) {
+          clipHas[p].fill(null); steps[p].fill(null); rollEvents[p] = null;
+          b.innerHTML = 'Done'; setTimeout(closeTypeMenu, 500);
+          await readTypes(true);
+        } else {
+          b.innerHTML = code == null ? 'No answer from the SEQTRAK - is it on SEQTRAK OS 2.0?' : `The SEQTRAK said no (code ${code}) - stop playback and try again`;
+          m.querySelectorAll('button[data-t]').forEach(x => x.disabled = x.classList.contains('cur'));
+          b.classList.remove('sure');
+          await readTypes(true);
+        }
+      });
+    });
+  }
+  function stripTypeText(p) { return ({ 1: 'DRUM', 2: 'SYNTH', 3: 'KIT', 4: 'DX', 5: 'SAMPLER' }[trackType[p]] || '') + (p < 7 ? ' \u25be' : ''); }
   function askLib(p) {
     document.querySelectorAll('.lib-ask').forEach(e => e.remove());
     const m = document.createElement('div'); m.className = 'lib-ask';
@@ -364,7 +409,8 @@
     s.innerHTML = `<button class="strip-name">${trackShort(p)}</button><div class="strip-snd" title=""></div>`;
     const pan = pk(SEQTRAK.P.pan(p), tk.color, { size: 'sm', label: 'PAN' });
     pan.classList.add('strip-pan');                    // v9p: small pan knob with its value beside it -> taller fader
-    s.appendChild(pan);
+    const panRow = document.createElement('div'); panRow.className = 'strip-panrow';
+    panRow.appendChild(pan); s.appendChild(panRow);
     const volDef = SEQTRAK.P.volume(p);
     const fader = reg(volDef, Fader(volDef, tk.color, v => sendDef(volDef, v)));
     const readout = document.createElement('div');
@@ -386,6 +432,12 @@
     btns.append(mute, solo);
     s.appendChild(btns);
     s.querySelector('.strip-name').addEventListener('click', () => selectTrack(p));
+    {                                                         // v9p: every strip shows its type; drum tracks 1-7 can change it
+      const tb = document.createElement(p < 7 ? 'button' : 'div'); tb.className = 'strip-type' + (p < 7 ? ' can' : '');
+      tb.dataset.track = p; tb.textContent = stripTypeText(p);
+      if (p < 7) { tb.title = 'Change this track: drum, drum kit or synth'; tb.onclick = e => { e.stopPropagation(); openTypeMenu(tb, p); }; }
+      s.insertBefore(tb, panRow);
+    }
     stripsEl.appendChild(s);
   });
 
@@ -436,7 +488,10 @@
     trackSelHooks.forEach(fn => { try { fn(p, changed); } catch (e) { console.warn(e); } });
   }
   document.querySelector('.tab[data-page="dx"]').addEventListener('click', () => { if (selTrack !== 9) selectTrack(9); });
-  document.querySelector('.tab[data-page="m1"]').addEventListener('click', () => { if (typeof m1Target === 'number' && selTrack !== m1Target) selectTrack(m1Target); });
+  document.querySelector('.tab[data-page="m1"]').addEventListener('click', async () => {
+    if (typeof m1Target === 'number' && selTrack !== m1Target) selectTrack(m1Target);
+    if (MIDIManager.isConnected()) { await fetchName(m1Target); try { syncM1Pick(m1Target); } catch (e) {} }   // v9s: light the sound it holds now
+  });
 
   function buildSound(p) {
     unreg(sndGrid);
@@ -725,6 +780,14 @@
       MIDIManager.send(SEQTRAK.buildRequest(addr));
     });
   }
+  function waitKey(key, ms) {           // v9r: wait for a message the unit sends by itself (no request)
+    return new Promise(res => {
+      const list = waiters.get(key) || [];
+      const done = d => { clearTimeout(t); res(d); };
+      const t = setTimeout(() => { const l = waiters.get(key) || []; const i = l.indexOf(done); if (i >= 0) l.splice(i, 1); res(null); }, ms);
+      list.push(done); waiters.set(key, list);
+    });
+  }
   async function askRetry(addr, ms, tries) {
     for (let i = 0; i < (tries || 2); i++) { const d = await ask(addr, ms); if (d) return d; }
     return null;
@@ -743,6 +806,7 @@
     if (s) { s.textContent = name; s.title = name; }
     if (p === selTrack) showSoundName();
     if (p === m1Target && typeof m1LoadedName !== 'undefined' && name) m1LoadedName.textContent = name;
+    try { syncM1Pick(p); } catch (e) {}                      // v9q: a sound picked on the unit shows on the M-ONE grid too
     return name;
   }
   function showSoundName() {
@@ -751,6 +815,21 @@
   }
   // the unit changed sound on part p: read the new name and the new sound's knobs
   let pcTimers = {};
+  // v9q: the SEQTRAK doesn't always tell us when its sound knob picks a new sound (drums and synths over Bluetooth),
+  // so every 1.2 s ask the selected track's sound number - one tiny message - and follow it when it moved.
+  let soundPollBusy = false;   // v9r: also follows the track picked on the unit
+  if (false) setInterval(async () => {   // v9u: OFF - asking every second clogged the Bluetooth link
+    if (soundPollBusy || editsHold || document.hidden || !MIDIManager.isConnected() || typeof scanning !== 'undefined' && scanning) return;
+    soundPollBusy = true;
+    try {
+      const cp = await askRetry(SEQTRAK.CURRENT_PART, 400, 1);      // v9r: follow the track picked on the unit
+      if (cp && cp.length && cp[0] <= 10 && cp[0] !== selTrack) selectTrack(cp[0], true);
+      const p = selTrack, was = curSound[p];
+      const d = await askRetry(SEQTRAK.CURRENT_SOUND(p), 400, 1);
+      if (d && d.length >= 2) { const n = (d[0] << 7) | d[1]; if (was != null && n !== was) soundLoaded(p); else if (was == null) curSound[p] = n; }
+    } catch (e) {}
+    soundPollBusy = false;
+  }, 900);
   function onSoundChanged(p) {
     clearTimeout(pcTimers[p]);
     pcTimers[p] = setTimeout(() => soundLoaded(p), 220);
@@ -932,6 +1011,8 @@
     steps[p][s] = d.length >= 6 ? { note: d[0], vel: d[1], gate: (d[4] << 7) | d[5] } : false;
     paintStep(p, s);
   }
+  // v9ac: whatever is read from the unit for a track's selected clip also says whether that clip holds notes (notes added on the SEQTRAK itself)
+  function markHas(p, v) { try { if (typeof patSel[p] === 'number') { setHas(p, patSel[p], v); paintHas(); } } catch (e) {} }
   async function readRoll(p) {
     const list = [];
     for (let idx = 0; idx < 1024; idx++) {
@@ -941,6 +1022,7 @@
       list.push({ idx, time: (d[0] << 7) | d[1], type: d[2], note: d[3], vel: d[4], gate: (d[6] << 7) | d[7] });
     }
     rollEvents[p] = list.filter(e => e.type === 0);
+    markHas(p, rollEvents[p].length > 0);
     return list;
   }
   let readToken = 0;
@@ -950,6 +1032,7 @@
     if (isDrumPart(p)) {
       renderSeq();
       for (let s = 0; s < Math.min(seqLen, 128); s++) { if (tok !== readToken) return; await readStep(p, s); }
+      { const rd = steps[p].slice(0, Math.min(seqLen, 128)); if (rd.some(v => v)) markHas(p, true); else if (rd.every(v => v === false)) markHas(p, false); }
     } else {
       setBusy(true, 'Reading the pattern from the SEQTRAK...');
       const ok = await readRoll(p);
@@ -1472,7 +1555,7 @@
       const a = new Uint8Array(msgs.reduce((t, m) => t + m.length, 0)); let o = 0; msgs.forEach(m => { a.set(m, o); o += m.length; });
       MIDIManager.send(a);
     } else msgs.forEach(m => MIDIManager.send(m));
-    setTimeout(async () => { for (const [p] of list) await confirmPattern(p); }, 300);
+    setTimeout(async () => { for (const [p] of list) await confirmPattern(p, list.length <= 3); }, 300);
   }
   function queueLaunch(list) {
     list.forEach(([p, n]) => { launchQ = launchQ.filter(x => x[0] !== p); launchQ.push([p, n]); });
@@ -1492,8 +1575,8 @@
     return { now: 0, beat: 4, bar: 16, '2bar': 32 }[v] ?? 16;
   }
   function clockIn(b) {                               // F9 = a 16th from the PC bridge; F8 = raw clock (6 per 16th)
-    if (b === 0xF9) tick16();
-    else if (++clkCount % 6 === 0) tick16();
+    if (b === 0xF9) { tick16(); window.__fbRetroClock && window.__fbRetroClock(6); }
+    else { window.__fbRetroClock && window.__fbRetroClock(1); if (++clkCount % 6 === 0) tick16(); }
   }
   seqBody.addEventListener('pointerdown', e => {
     const b = e.target.closest && e.target.closest('.seq-step, .pad, .mt-cell');
@@ -1501,13 +1584,70 @@
   }, true);
 
   // ======================= PIANO ROLL (MPC style) =======================
-  const pr = { tool: 'draw', grid: 120, len: 120, lowest: 48, rows: 36, snap: true, sel: new Set(), vel: 100 };
+  const pr = { tool: 'draw', grid: 120, len: 120, lowest: 48, rows: 36, snap: true, sel: new Set(), vel: 100, clip: null, pending: null, selBox: null, zx: 1 };
+  window.addEventListener('keydown', e => { if (e.key === 'Escape' && pr.pending) { pr.pending = null; renderSeq(); } });
+  const PR_HINT = 'LEFT-click adds a note (drag moves it). RIGHT-click deletes a note. MIDDLE-drag highlights notes; right-click the highlight for DELETE / COPY / PASTE / MOVE. TOUCH: a long-press does what right/middle-click does (on a note = delete; on empty then drag = highlight; on the highlight = menu).';
   function inScale(n) { const sc = SCALES[cs.scale] || SCALES.Major; return sc.includes(((n - cs.key) % 12 + 12) % 12); }
   function snapPitch(n) { if (!pr.snap) return n; for (let d = 0; d < 12; d++) { if (inScale(n - d)) return n - d; if (inScale(n + d)) return n + d; } return n; }
+  // ---- v9an: pinch zoom on the piano roll (spread sideways = zoom time, spread up/down = fewer, bigger pitch rows) ----
+  function setZoomX(z, clientX) {
+    const scr = seqBody.querySelector('.pr-scr'), inner = seqBody.querySelector('.pr-inner'); if (!scr || !inner) return;
+    z = Math.max(1, Math.min(8, z)); if (Math.abs(z - pr.zx) < 0.001) return;
+    const r = scr.getBoundingClientRect(), mid = (clientX == null ? r.left + r.width / 2 : clientX) - r.left;
+    const frac = (scr.scrollLeft + mid) / inner.offsetWidth;
+    pr.zx = z; inner.style.width = `calc(46px + (100% - 46px) * ${z})`;
+    scr.scrollLeft = frac * inner.offsetWidth - mid;
+  }
+  const pinchPts = new Map(); let pinch = null;
+  const inRoll = e => e.target && e.target.closest && e.target.closest('.pr-scr');
+  seqBody.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'mouse' || !inRoll(e)) return;
+    pinchPts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinchPts.size === 2) {
+      const [a, b] = [...pinchPts.values()];
+      pinch = { dx0: Math.abs(a.x - b.x), dy0: Math.abs(a.y - b.y), zx0: pr.zx, rows0: pr.rows, low0: pr.lowest, rows: pr.rows, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
+      const g = seqBody.querySelector('.pr-grid'); if (g) g.dispatchEvent(new Event('fbpinch'));
+    }
+    if (pinch) e.stopPropagation();
+  }, true);
+  seqBody.addEventListener('pointermove', e => {
+    if (!pinchPts.has(e.pointerId)) return;
+    pinchPts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (!pinch || pinchPts.size < 2) return;
+    e.stopPropagation();
+    const [a, b] = [...pinchPts.values()], dx = Math.abs(a.x - b.x), dy = Math.abs(a.y - b.y);
+    if (pinch.dx0 > 30) setZoomX(pinch.zx0 * dx / pinch.dx0, (a.x + b.x) / 2);
+    // v9ao: two fingers moving together pan the view - sideways scrolls time, up/down shifts the pitch range
+    const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2, scr = seqBody.querySelector('.pr-scr');
+    if (scr) scr.scrollLeft -= mx - pinch.mx;
+    pinch.mx = mx;
+    const g = seqBody.querySelector('.pr-grid'), rowH = g ? g.getBoundingClientRect().height / pr.rows : 0;
+    if (rowH) {
+      const steps = Math.round((my - pinch.my) / rowH);
+      if (steps) {
+        const lo = Math.max(0, Math.min(127 - pr.rows, pr.lowest + steps));
+        pinch.my += steps * rowH;
+        if (lo !== pr.lowest) { pr.lowest = lo; pinch.low0 = lo; const sl = scr ? scr.scrollLeft : 0; renderSeq(); const ns = seqBody.querySelector('.pr-scr'); if (ns) ns.scrollLeft = sl; }
+      }
+    }
+    if (pinch.dy0 > 30) pinch.rows = Math.max(12, Math.min(60, Math.round(pinch.rows0 * pinch.dy0 / Math.max(10, dy))));
+  }, true);
+  const pinchEnd = e => {
+    if (!pinchPts.has(e.pointerId)) return;
+    pinchPts.delete(e.pointerId);
+    if (pinch) { e.stopPropagation(); }
+    if (pinch && pinchPts.size === 0) {
+      const pc = pinch; pinch = null;
+      if (pc.rows !== pr.rows) { const c = pc.low0 + pc.rows0 / 2; pr.rows = pc.rows; pr.lowest = Math.max(0, Math.min(127 - pr.rows, Math.round(c - pr.rows / 2))); const sl = (seqBody.querySelector('.pr-scr') || {}).scrollLeft || 0; renderSeq(); const ns = seqBody.querySelector('.pr-scr'); if (ns) ns.scrollLeft = sl; }
+    }
+  };
+  seqBody.addEventListener('pointerup', pinchEnd, true);
+  seqBody.addEventListener('pointercancel', pinchEnd, true);
   function renderRoll() {
     const p = seqTrack, tk = SEQTRAK.TRACKS[p];
     if (!usesRoll(p)) { seqMsg.textContent = 'The piano roll works on SYNTH-type tracks (SYNTH 1/2, DX, SAMPLER, or a drum track re-typed to SYNTH). Use STEP for drum tracks.'; return; }
-    seqMsg.textContent = { draw: 'DRAW: tap to add a note, drag a note to move it, drag its right edge to change its length.', select: 'SELECT: tap notes to select, then transpose, quantize, set velocity or delete.', erase: 'ERASE: tap a note to delete it.' }[pr.tool];
+    seqMsg.textContent = { draw: 'DRAW: ' + PR_HINT + ' Drag a note\'s right edge to change its length.', select: 'SELECT: drag a box round the notes (or tap notes). Tap the highlight for COPY / MOVE / DELETE.', erase: 'ERASE: tap a note to delete it.' }[pr.tool];
+    if (pr.pending) seqMsg.textContent = (pr.pending.mode === 'move' ? 'MOVE' : 'PASTE') + ': click, or press and drag then lift, where it should go (once). CANCEL button, right-click or Esc stops.';
     const evs = rollEvents[p] || [];
     const total = seqLen * TPS;
     const wrap = document.createElement('div'); wrap.className = 'pr';
@@ -1515,6 +1655,7 @@
     const tb = document.createElement('div'); tb.className = 'pr-tb';
     const seg = (labels, idx, fn) => Knob.segment(labels, idx, fn);
     tb.appendChild(seg(['DRAW', 'SELECT', 'ERASE'], ['draw', 'select', 'erase'].indexOf(pr.tool), i => { pr.tool = ['draw', 'select', 'erase'][i]; renderSeq(); }));
+    if (pr.pending) { const cb = document.createElement('button'); cb.className = 'pr-cancel'; cb.textContent = 'CANCEL ' + (pr.pending.mode === 'move' ? 'MOVE' : 'PASTE'); cb.onclick = () => { pr.pending = null; renderSeq(); }; tb.appendChild(cb); }
     const grids = [[480, '1/4'], [240, '1/8'], [120, '1/16'], [60, '1/32']];
     const gl = document.createElement('span'); gl.className = 'pr-lbl'; gl.textContent = 'GRID'; tb.appendChild(gl);
     tb.appendChild(seg(grids.map(g => g[1]), grids.findIndex(g => g[0] === pr.grid), i => { pr.grid = grids[i][0]; renderSeq(); }));
@@ -1560,11 +1701,177 @@
       d.dataset.idx = e.idx;
       grid.appendChild(d);
     });
+    if (pr.pending) grid.classList.add('pending');
+    if (pr.sel.size && pr.selBox && pr.selBox.low === pr.lowest) {
+      const bx = document.createElement('div'); bx.className = 'pr-box';
+      Object.assign(bx.style, { left: pr.selBox.l * 100 + '%', top: pr.selBox.t * 100 + '%', width: (pr.selBox.r - pr.selBox.l) * 100 + '%', height: (pr.selBox.b - pr.selBox.t) * 100 + '%' });
+      grid.appendChild(bx);
+    }
     // pointer handling on the grid
     const posOf = ev => { const r = grid.getBoundingClientRect(); return { x: (ev.clientX - r.left) / r.width, y: (ev.clientY - r.top) / r.height, r }; };
-    let drag = null;
+    // ---- v9y mouse gestures: LEFT add/move, RIGHT delete (menu on a highlight), MIDDLE-drag highlight ----
+    const cellAt = ev => { const { x, y } = posOf(ev); return { t: Math.floor(x * total / pr.grid) * pr.grid + rollOff(p), n: Math.min(127, Math.max(0, top - Math.floor(y * H))), x, y }; };
+    const dstart = e => (e.time - rollOff(p) < 0 ? e.time : e.time - rollOff(p));
+    const mkClip = list => { if (!list.length) return null; const a = list.reduce((m, e) => (e.time < m.time || (e.time === m.time && e.note < m.note)) ? e : m);
+      return { notes: list.map(e => ({ dt: e.time - a.time, dn: e.note - a.note, vel: e.vel, gate: e.gate })) }; };
+    const notesAt = (c, clip) => clip.notes.map(k => ({ time: c.t + k.dt, note: Math.min(127, Math.max(0, c.n + k.dn)), vel: k.vel, gate: k.gate })).filter(k => k.time >= 0 && k.time < total);
+    // v9am: dragging the highlight keeps the grab point - the notes move by how far the finger moved
+    const aim = ev => { const c = cellAt(ev), o = pr.pending && pr.pending.off; return o ? { ...c, t: Math.max(0, c.t + o.t), n: Math.min(127, Math.max(0, c.n + o.n)) } : c; };
+    const ghosts = [];
+    function drawGhost(ev) {
+      clearGhost();
+      notesAt(aim(ev), pr.pending.clip).forEach(k => {
+        if (k.note < pr.lowest || k.note > top) return;
+        const g = document.createElement('div'); g.className = 'pr-ghost';
+        g.style.left = pct(k.time - rollOff(p) < 0 ? k.time : k.time - rollOff(p)); g.style.width = `calc(${pct(Math.min(k.gate, total - k.time))} - 2px)`;
+        g.style.top = ((top - k.note) / H * 100) + '%'; g.style.height = (100 / H) + '%';
+        grid.appendChild(g); ghosts.push(g);
+      });
+    }
+    const clearGhost = () => ghosts.splice(0).forEach(g => g.remove());
+    grid.addEventListener('pointermove', ev => {
+      if (!pr.pending) return;
+      if (ev.pointerType !== 'mouse' && !(lp && lp.kind === 'place')) return;     // touch: only while a finger is down placing
+      clearGhost();
+      drawGhost(ev);
+    });
+    grid.addEventListener('pointerleave', clearGhost);
+    grid.addEventListener('mousedown', ev => { if (ev.button === 1) ev.preventDefault(); });
+    const startPending = (mode, clip, src) => { pr.pending = { mode, clip, src }; renderSeq(); };
+    let band = null;
+    grid.addEventListener('pointermove', ev => {
+      if (!band) return;
+      const { x, y } = posOf(ev), l = Math.min(band.x0, x), r = Math.max(band.x0, x), t = Math.min(band.y0, y), b = Math.max(band.y0, y);
+      Object.assign(band.el.style, { left: l * 100 + '%', top: t * 100 + '%', width: (r - l) * 100 + '%', height: (b - t) * 100 + '%' });
+      band.box = { l, r, t, b };
+    });
+    grid.addEventListener('pointerup', ev => {
+      if (!band) return;
+      const bd = band; band = null; bd.el.remove();
+      pr.sel.clear(); pr.selBox = null;
+      if (bd.box && (bd.box.r - bd.box.l > 0.004 || bd.box.b - bd.box.t > 0.004)) {
+        const { l, r, t, b } = bd.box;
+        evs.forEach(e => { if (e.note < pr.lowest || e.note > top) return;
+          const s0 = dstart(e) / total, s1 = (dstart(e) + e.gate) / total, y0 = (top - e.note) / H, y1 = y0 + 1 / H;
+          if (s0 < r && s1 > l && y0 < b && y1 > t) pr.sel.add(e.idx); });
+        if (pr.sel.size) pr.selBox = { l, r, t, b, low: pr.lowest };
+      } else if (bd.touch && pr.clip) openRollMenu({ clientX: bd.cx, clientY: bd.cy }, false);
+      renderSeq();
+    });
+    const closeRollMenu = () => { const m = document.getElementById('roll-menu'); if (m) m.remove(); };
+    function openRollMenu(ev, hasSel) {
+      closeRollMenu();
+      const m = document.createElement('div'); m.className = 'clip-menu'; m.id = 'roll-menu';
+      const nSel = pr.sel.size;
+      m.innerHTML = `<div class="cm-t">${hasSel ? nSel + ' NOTE' + (nSel === 1 ? '' : 'S') : 'NOTES'}</div>` +
+        (hasSel ? '<button data-a="del" class="cm-del">\u2715 DELETE</button><button data-a="copy">\u29c9 COPY</button>' : '') +
+        `<button data-a="paste"${pr.clip ? '' : ' disabled'}>\u2398 PASTE${pr.clip ? ` <small>${pr.clip.notes.length} note${pr.clip.notes.length === 1 ? '' : 's'}</small>` : ''}</button>` +
+        (hasSel ? '<button data-a="move">\u2725 MOVE</button>' : '');
+      document.body.appendChild(m);
+      m.style.left = Math.max(6, Math.min(innerWidth - m.offsetWidth - 6, ev.clientX)) + 'px';
+      m.style.top = Math.max(6, Math.min(innerHeight - m.offsetHeight - 6, ev.clientY)) + 'px';
+      m.querySelectorAll('button').forEach(b => b.onclick = () => {
+        const a = b.dataset.a, s = selEvs(); closeRollMenu();
+        if (a === 'del') { pr.sel.clear(); pr.selBox = null; if (s.length) rollEdit(p, s, []); }
+        else if (a === 'copy') { pr.clip = mkClip(s); seqMsg.textContent = 'Copied ' + s.length + ' note' + (s.length === 1 ? '' : 's') + '. Choose PASTE (right-click or long-press the roll), then click or tap where it goes.'; }
+        else if (a === 'paste' && pr.clip) startPending('paste', pr.clip, null);
+        else if (a === 'move' && s.length) startPending('move', mkClip(s), s);
+      });
+      setTimeout(() => document.addEventListener('pointerdown', function h(e2) { if (!e2.target.closest('#roll-menu')) { closeRollMenu(); } document.removeEventListener('pointerdown', h, true); }, true), 0);
+    }
+    grid.addEventListener('contextmenu', ev => {
+      ev.preventDefault();
+      if (busy) return;
+      if (pr.pending) { pr.pending = null; renderSeq(); return; }
+      const noteEl = ev.target.closest('.pr-note');
+      const e = noteEl ? evs.find(z => z.idx === +noteEl.dataset.idx) : null;
+      const { x, y } = posOf(ev), bx = pr.selBox && pr.selBox.low === pr.lowest ? pr.selBox : null;
+      const inBox = bx && x >= bx.l && x <= bx.r && y >= bx.t && y <= bx.b;
+      if (pr.sel.size && ((e && pr.sel.has(e.idx)) || inBox)) { openRollMenu(ev, true); return; }
+      if (e) { rollEdit(p, [e], []); return; }
+      if (pr.clip) openRollMenu(ev, false);
+    });
+    // ---- v9z touch / pen: tap = normal action, LONG-PRESS (480 ms) = what right-click / middle-drag does ----
+    let lp = null, drag = null;
+    function fireLong(l) {
+      l.fired = true; try { if (navigator.vibrate) navigator.vibrate(25); } catch (e) {}
+      if (pr.pending) return;
+      const pt = posOf({ clientX: l.x, clientY: l.y }), bx = pr.selBox && pr.selBox.low === pr.lowest ? pr.selBox : null;
+      const inBox = !!(bx && pt.x >= bx.l && pt.x <= bx.r && pt.y >= bx.t && pt.y <= bx.b), at = { clientX: l.x, clientY: l.y };
+      if (l.noteEl) {
+        const e = evs.find(z => z.idx === +l.noteEl.dataset.idx); drag = null; l.noteEl.style.transform = '';
+        if (pr.sel.size && ((e && pr.sel.has(e.idx)) || inBox)) openRollMenu(at, true);
+        else if (e && pr.tool === 'draw') rollEdit(p, [e], []);
+        return;
+      }
+      if (pr.sel.size && inBox) { openRollMenu(at, true); return; }
+      band = { x0: pt.x, y0: pt.y, el: document.createElement('div'), touch: true, cx: l.x, cy: l.y };   // empty spot: drag now to highlight
+      band.el.className = 'pr-band'; grid.appendChild(band.el);
+    }
+    grid.addEventListener('pointermove', ev => {
+      if (lp && lp.kind === 'box' && !lp.fired && !pr.pending && Math.hypot(ev.clientX - lp.x, ev.clientY - lp.y) > 16) {   // v9am: drag the highlight = move it
+        const list = evs.filter(z => pr.sel.has(z.idx));
+        if (list.length) {
+          clearTimeout(lp.timer); const clip = mkClip(list);
+          const a = list.reduce((m, e) => (e.time < m.time || (e.time === m.time && e.note < m.note)) ? e : m);
+          pr.pending = { mode: 'move', clip, src: list, off: { t: a.time - lp.c.t, n: a.note - lp.c.n } };
+          lp.kind = 'place'; closeRollMenu(); drawGhost(ev); return;
+        }
+      }
+      if (lp && !lp.fired && Math.hypot(ev.clientX - lp.x, ev.clientY - lp.y) > 16) { lp.moved = true; clearTimeout(lp.timer); }
+    });
+    grid.addEventListener('pointerup', ev => {
+      if (!lp) return;
+      const l = lp; lp = null; clearTimeout(l.timer);
+      if (l.fired || (l.moved && l.kind !== 'place')) return;
+      if (l.kind === 'place' && pr.pending) {
+        clearGhost();
+        const add = notesAt(aim(ev), pr.pending.clip), pd = pr.pending;
+        if (pd.off || add.length) pr.pending = null;
+        if (!add.length) { renderSeq(); return; }
+        if (pd.off && add.length === pd.src.length && add.every((k, i) => k.time === pd.src[i].time && k.note === pd.src[i].note)) { renderSeq(); return; }   // dropped back where it was
+        if (pd.mode === 'move') { pr.sel.clear(); pr.selBox = null; rollEdit(p, pd.src, add); } else rollEdit(p, [], add);
+      } else if (l.kind === 'box') {
+        openRollMenu({ clientX: ev.clientX, clientY: ev.clientY }, true);
+      } else if (l.kind === 'empty' && pr.tool === 'draw') {
+        const n = snapPitch(l.c.n); previewNotes([n], p, 200);
+        rollEdit(p, [], [{ time: Math.min(l.c.t, total - 1), note: n, vel: pr.vel, gate: pr.len - 10 }]);
+      }
+    });
+    grid.addEventListener('fbpinch', () => { clearTimeout(lp && lp.timer); lp = null; drag = null; if (band) { band.el.remove(); band = null; } clearGhost(); if (pr.pending && pr.pending.off) pr.pending = null; });
+    grid.addEventListener('pointercancel', () => { clearGhost(); if (pr.pending && pr.pending.off) pr.pending = null; if (lp) { clearTimeout(lp.timer); lp = null; } });
     grid.addEventListener('pointerdown', ev => {
       if (busy) return;
+      if (ev.pointerType !== 'mouse') {
+        const noteEl0 = ev.target.closest('.pr-note');
+        const pt0 = posOf(ev), bx0 = pr.selBox && pr.selBox.low === pr.lowest ? pr.selBox : null;
+        const inBox0 = !!(pr.sel.size && bx0 && pt0.x >= bx0.l && pt0.x <= bx0.r && pt0.y >= bx0.t && pt0.y <= bx0.b);
+        lp = { x: ev.clientX, y: ev.clientY, c: cellAt(ev), noteEl: noteEl0, fired: false, moved: false,
+               kind: pr.pending ? 'place' : (pr.tool === 'select' && !noteEl0 && inBox0 ? 'box' : (noteEl0 ? 'note' : 'empty')) };
+        try { grid.setPointerCapture(ev.pointerId); } catch (e) {}
+        if (pr.pending) { drawGhost(ev); return; }                                        // placing: drag to aim, lift to drop
+        if (pr.tool === 'draw' || pr.tool === 'select') lp.timer = setTimeout(() => fireLong(lp), 480);
+        if (lp.kind === 'box') return;                                                  // SELECT tool, finger on the highlight: opens the menu on lift
+        if (pr.tool === 'select' && !noteEl0 && !inBox0) {                                // SELECT tool: drag on empty = highlight box straight away
+          clearTimeout(lp.timer); lp = null;
+          band = { x0: pt0.x, y0: pt0.y, el: document.createElement('div'), touch: true, cx: ev.clientX, cy: ev.clientY };
+          band.el.className = 'pr-band'; grid.appendChild(band.el); return;
+        }
+      }
+      if (ev.pointerType === 'mouse' && ev.button === 2) return;                       // right button: handled by contextmenu
+      if (ev.pointerType === 'mouse' && ev.button === 1) {                             // middle button: start a highlight box
+        ev.preventDefault(); closeRollMenu();
+        const { x, y } = posOf(ev); band = { x0: x, y0: y, el: document.createElement('div') }; band.el.className = 'pr-band';
+        grid.appendChild(band.el); grid.setPointerCapture(ev.pointerId); return;
+      }
+      if (pr.pending && ev.pointerType === 'mouse') {                                  // MOVE / PASTE waiting for a left-click
+        const add = notesAt(cellAt(ev), pr.pending.clip); if (!add.length) return;
+        const pd = pr.pending;
+        pr.pending = null;                                                             // one paste / move per click
+        if (pd.mode === 'move') { pr.sel.clear(); pr.selBox = null; rollEdit(p, pd.src, add); }
+        else rollEdit(p, [], add);
+        return;
+      }
       const noteEl = ev.target.closest('.pr-note');
       const { x, y } = posOf(ev);
       if (noteEl) {
@@ -1578,6 +1885,7 @@
         return;
       }
       if (pr.tool !== 'draw') { pr.sel.clear(); renderSeq(); return; }
+      if (lp) return;                                                                  // touch: the tap draws on release
       const t = Math.floor(x * total / pr.grid) * pr.grid + rollOff(p);
       const n = snapPitch(top - Math.floor(y * H));
       previewNotes([n], p, 200);
@@ -1608,8 +1916,10 @@
     const ruler = document.createElement('div'); ruler.className = 'pr-ruler';
     ruler.style.gridTemplateColumns = `repeat(${seqLen}, 1fr)`;
     for (let s = 0; s < seqLen; s++) { const c = document.createElement('span'); c.textContent = s % 4 === 0 ? (s / 4 + 1) : ''; ruler.appendChild(c); }
-    wrap.appendChild(ruler);
-    wrap.appendChild(area);
+    // v9an: pinch / ctrl+wheel zoom - the roll sits in a scroller; zooming in widens the inner block (ruler, notes, velocity stay lined up)
+    const scr = document.createElement('div'); scr.className = 'pr-scr';
+    const inner = document.createElement('div'); inner.className = 'pr-inner'; inner.style.width = `calc(46px + (100% - 46px) * ${pr.zx})`;
+    inner.append(ruler, area);
     // velocity lane
     const vl = document.createElement('div'); vl.className = 'pr-vel';
     evs.forEach(e => {
@@ -1626,7 +1936,8 @@
     });
     const vlab = document.createElement('div'); vlab.className = 'pr-vlab'; vlab.textContent = 'VELOCITY';
     vl.appendChild(vlab);
-    wrap.appendChild(vl);
+    inner.appendChild(vl); scr.appendChild(inner); wrap.appendChild(scr);
+    scr.addEventListener('wheel', ev => { ev.preventDefault(); if (ev.ctrlKey) setZoomX(pr.zx * (ev.deltaY < 0 ? 1.25 : 0.8), ev.clientX); else if (ev.shiftKey) scr.scrollLeft += ev.deltaY; else { const lo = Math.max(0, Math.min(127 - pr.rows, pr.lowest + (ev.deltaY < 0 ? 2 : -2))); if (lo !== pr.lowest) { pr.lowest = lo; const sl = scr.scrollLeft; renderSeq(); const ns = seqBody.querySelector('.pr-scr'); if (ns) ns.scrollLeft = sl; } } }, { passive: false });
     seqBody.appendChild(wrap);
     // start scrolled so the notes are in view
     if (evs.length && !pr.autoScrolled) {
@@ -1658,6 +1969,7 @@
     if (v && !playing) playT0 = performance.now();
     if (!v) { playT0 = 0; lastTickAt = 0; }
     playing = v;
+    { const lg = document.getElementById('launch-grid'); if (lg) lg.classList.toggle('is-playing', v); }
     document.querySelectorAll('.seq-play, #seq-play').forEach(b => b.classList.toggle('on', v));
     if (!v && recOn) { recOn = false; recBtn.classList.remove('on'); }
     if (!v) playStep = -1;
@@ -1745,6 +2057,10 @@
     });
   }
   // the clips, under the mixer: one column per strip (they line up), scene buttons under MAIN
+  // v9v: double-tap a clip or a scene button = launch it AND start playing if the unit is stopped
+  const tapAt = {};   // v9ak: kept outside the buttons - the grid redraws when a clip press changes track, which lost the first tap
+  function dblTap(el) { const k = el.dataset ? el.dataset.track + ':' + el.dataset.pat : 'x', t = Date.now(), is = tapAt[k] && t - tapAt[k] < 400; tapAt[k] = is ? 0 : t; return !!is; }
+  function playIfStopped() { if (playing) return; setTimeout(() => { if (playing) return; MIDIManager.send(new Uint8Array([0xFA])); playStep = 0; clkCount = 0; setPlaying(true); }, 80); }
   function renderClips() {
     launchGrid.innerHTML = '';
     for (let n = 0; n < 6; n++) {
@@ -1754,19 +2070,21 @@
         c.className = 'lr-clip' + (patSel[p] === n ? ' on' : '') + (clipHas[p][n] === true ? ' has' : clipHas[p][n] === false ? ' empty' : '');
         c.dataset.track = p; c.dataset.pat = n; c.style.setProperty('--kc', tk.color);
         c.innerHTML = `<span>${n + 1}</span>`;
-        c.onclick = () => { if (c._held) { c._held = false; return; } launchClip(p, n); };
+        c.onclick = () => { if (c._held) { c._held = false; return; } launchClip(p, n); if (dblTap(c)) { if (clipHas[p][n] !== true) { madeClips.add(p + ':' + n); saveMade(); clipHas[p][n] = true; paintHas(); } else playIfStopped(); } };   // v9al: double-tap on an empty clip only creates it
         holdMenu(c, p, n);
         r.appendChild(c);
       });
       const sb = document.createElement('button'); sb.className = 'lg-scene' + (sceneOn(n) ? ' on' : ''); sb.dataset.scene = n;
       sb.innerHTML = `▶ <b>${n + 1}</b>`; sb.title = 'Scene ' + (n + 1) + ': every track to its pattern ' + (n + 1);
-      sb.onclick = () => launchScene(n);
+      sb.onclick = () => { launchScene(n); playIfStopped(); };
       r.appendChild(sb);
       launchGrid.appendChild(r);
     }
     const sr = document.createElement('div'); sr.className = 'cg-scan';
-    sr.innerHTML = '<button class="cg-scan-btn" id="clip-scan">SCAN CLIPS</button><span id="clip-scan-msg"></span>';
+    sr.innerHTML = '<button class="cg-scan-btn" id="clip-stopall" style="background:#c03030;color:#fff">&#9632; STOP ALL</button> <button class="cg-scan-btn" id="clip-scan">SCAN CLIPS</button> <button class="cg-scan-btn" id="clip-clearmade" title="Forget the clips you made with NEW">CLEAR MADE</button><span id="clip-scan-msg"></span>';
     launchGrid.appendChild(sr);
+    document.getElementById('clip-stopall').onclick = () => { MIDIManager.send(new Uint8Array([0xFC])); setPlaying(false); const m = document.getElementById('clip-scan-msg'); if (m) m.textContent = ' Stopped.'; };
+    document.getElementById('clip-clearmade').onclick = () => { madeClips.clear(); saveMade(); for (let p = 0; p < 11; p++) for (let n = 0; n < 6; n++) if (clipHas[p][n] === true) clipHas[p][n] = null; renderClips(); const m = document.getElementById('clip-scan-msg'); if (m) m.textContent = ' Cleared - press SCAN CLIPS to re-read.'; };
     sr.querySelector('#clip-scan').onclick = () => scanClips();
     paintScanMsg();
     if (!scanAuto && MIDIManager.isConnected()) { scanAuto = true; setTimeout(() => { if (!playing && !busy) scanClips(); }, 6000); }
@@ -1777,6 +2095,16 @@
   let clipBoard = null, clipMenuEl = null;
   function closeClipMenu() { if (clipMenuEl) { clipMenuEl.remove(); clipMenuEl = null; } }
   document.addEventListener('pointerdown', e => { if (clipMenuEl && !clipMenuEl.contains(e.target)) closeClipMenu(); }, true);
+  // v9x: the clip menu (right-click or hold) has PIANO ROLL and STEP SEQUENCER: opens that clip in the sequencer.
+  // The unit only lets a pattern be read while it is selected, so the clip is selected on its track right away.
+  function gotoRoll(p, n, mode) {
+    if (!MIDIManager.isConnected()) { clipMsg('Connect the SEQTRAK first.'); return; }
+    ensureMode(); sendSelects([[p, n]]); patSel[p] = n; paintClips(p);
+    seqMode = mode === 'roll' ? 'roll' : (usesRoll(p) && seqMode === 'poly' ? 'poly' : 'mono');
+    document.querySelectorAll('.seq-mode').forEach(x => x.classList.toggle('active', x.dataset.mode === seqMode));
+    selectTrack(p);
+    setTimeout(() => document.querySelector('.tab[data-page="launch"]').click(), 160);
+  }
   function holdMenu(c, p, n) {
     let t = null;
     c.addEventListener('pointerdown', e => { if (e.button) return; c._held = false; t = setTimeout(() => { c._held = true; openClipMenu(c, p, n); }, 480); });
@@ -1794,10 +2122,13 @@
     const m = document.createElement('div'); m.className = 'clip-menu';
     const canPaste = clipBoard && kindOf(clipBoard.p) === kindOf(p) && !(clipBoard.p === p && clipBoard.n === n);
     m.innerHTML = `<div class="cm-t">CLIP ${n + 1} \u00b7 ${trackShort(p)}</div>
+      <button data-a="roll"${usesRoll(p) ? '' : ' disabled'}>\u266a PIANO ROLL</button>
+      <button data-a="step">\u25a6 STEP SEQUENCER</button>
       <div class="cm-len"><span>LENGTH</span><button data-len="16" title="1 bar = 16 steps">1</button><button data-len="32" title="2 bars = 32 steps">2</button><button data-len="64" title="4 bars = 64 steps">4</button><button data-len="128" title="8 bars = 128 steps">8</button><span>BARS</span></div>
       <button data-a="copy">\u29c9 COPY</button>
       <button data-a="paste"${canPaste ? '' : ' disabled'}>\u2398 PASTE${clipBoard ? ` <small>from ${trackShort(clipBoard.p)} \u00b7 ${clipBoard.n + 1}</small>` : ''}</button>
       <button data-a="new">\uff0b NEW (EMPTY)</button>
+      <button data-a="retro"${retroOn() ? '' : ' disabled'}>\u23ee RETRO <small>${retroOn() ? 'last played' : 'off - Settings'}</small></button>
       <button data-a="del" class="cm-del">\u2715 DELETE</button>`;
     document.body.appendChild(m);
     const r = c.getBoundingClientRect(), mw = m.offsetWidth, mh = m.offsetHeight;
@@ -1807,6 +2138,7 @@
     m.querySelectorAll('button').forEach(b => b.onclick = async () => {
       const a = b.dataset.a;
       if (!MIDIManager.isConnected()) { clipMsg('Connect the SEQTRAK first.'); closeClipMenu(); return; }
+      if (a === 'roll' || a === 'step') { closeClipMenu(); gotoRoll(p, n, a); return; }
       ensureMode();
       if (b.dataset.len) {                                   // v9q: set this clip's length (16 steps = 1 bar)
         const L = +b.dataset.len;
@@ -1815,20 +2147,21 @@
         if (p === seqTrack && patSel[p] === n) { seqLen = L; document.querySelectorAll('.len-btn').forEach(x => x.classList.toggle('active', +x.dataset.len === L)); renderSeq(); readSteps(); }
         closeClipMenu(); return;
       }
+      if (a === 'retro') { closeClipMenu(); await retroWrite(p, n); return; }
       if (a === 'copy') {
         MIDIManager.send(SEQTRAK.buildParamData([0x77, 0x01, 0x20], [p, n]));
         clipBoard = { p, n }; clipMsg(`Copied ${trackShort(p)} clip ${n + 1}. Hold another clip to paste.`);
       } else if (a === 'paste') {
         if (!canPaste) return;
         MIDIManager.send(SEQTRAK.buildParamData([0x77, 0x01, 0x21], [p, n]));
-        clipHas[p][n] = clipHas[clipBoard.p][clipBoard.n];
+        madeClips.add(p + ':' + n); saveMade(); clipHas[p][n] = true;
         clipMsg(`Pasted into ${trackShort(p)} clip ${n + 1}.`);
         await sleep(300); afterClipChange(p, n);
       } else if (a === 'new' || a === 'del') {
-        if (a === 'del' && !b.classList.contains('sure')) { b.classList.add('sure'); b.innerHTML = '\u2715 TAP AGAIN TO DELETE'; return; }
         MIDIManager.send(SEQTRAK.buildParam([0x01, 0x10 | p, 0x37], n));
-        clipHas[p][n] = false;
-        clipMsg(a === 'new' ? `${trackShort(p)} clip ${n + 1} is empty and selected.` : `Deleted ${trackShort(p)} clip ${n + 1}.`);
+        if (a === 'new') { madeClips.add(p + ':' + n); clipHas[p][n] = true; } else { madeClips.delete(p + ':' + n); clipHas[p][n] = false; }
+        saveMade();
+        clipMsg(a === 'new' ? `${trackShort(p)} clip ${n + 1} created and selected.` : `Deleted ${trackShort(p)} clip ${n + 1}.`);
         await sleep(200); afterClipChange(p, n);
         if (a === 'new') launchClip(p, n);
       }
@@ -1839,8 +2172,55 @@
   // pattern be read while it is the selected one, so the scan steps every track through its six patterns and
   // puts the selection back - only while stopped, or you would hear it.
   const clipHas = Array.from({ length: 11 }, () => new Array(6).fill(null));
+  // v9ai: a clip made with NEW (or pasted into) counts as created and is drawn highlighted whether or not it holds notes yet
+  const madeClips = new Set(); try { JSON.parse(localStorage.getItem('fbMadeClips') || '[]').forEach(k => madeClips.add(k)); } catch (e) {}
+  madeClips.forEach(k => { const [mp, mn] = k.split(':').map(Number); if (clipHas[mp] && mn < 6) clipHas[mp][mn] = true; });
+  const saveMade = () => { try { localStorage.setItem('fbMadeClips', JSON.stringify([...madeClips])); } catch (e) {} };
+  function setHas(p, n, v) { clipHas[p][n] = (v || madeClips.has(p + ':' + n)) ? true : v; }
   let scanning = false, scanAuto = false, scanMsg = '';
   function paintScanMsg() { const m = document.getElementById('clip-scan-msg'); if (m) m.textContent = scanMsg; }
+  // v9ai: a note played on the unit makes its clip show as filled (checked once the playing pauses)
+  const noteT = {};
+  window.__fbNoteSeen = p => {
+    if (p > 10 || scanning || clipHas[p][patSel[p]] === true || !MIDIManager.isConnected()) return;
+    clearTimeout(noteT[p]);
+    noteT[p] = setTimeout(async () => { if (scanning || busy) return; const n = patSel[p]; if (await clipHasNotes(p)) { setHas(p, n, true); paintHas(); saveCache(); } }, 1500);
+  };
+  // v9aj: RETROSPECTIVE RECORD (Settings). While playing, notes played on the unit are kept for the last 8 bars; a clip's
+  // menu then has RETRO, which writes them into that clip. Time comes from the unit's clock (20 ticks per clock pulse).
+  const retroOn = () => { try { return localStorage.getItem('fbRetro') === '1'; } catch (e) { return false; } };
+  const retroBuf = {};                                   // per track AND clip: 'p:pat' -> notes
+  let retroClk = 0;
+  window.__fbRetroClock = n => { retroClk += n; };
+  window.__fbRetro = (p, note, vel, on) => {
+    if (p > 10 || !playing || !retroOn()) return;
+    const t = retroClk * 20, k = p + ':' + patSel[p], b = retroBuf[k] || (retroBuf[k] = []);
+    if (on) { b.push({ time: t, note, vel, gate: 0, open: true }); while (b.length && t - b[0].time > 8 * 16 * TPS) b.shift(); }
+    else { for (let i = b.length - 1; i >= 0; i--) if (b[i].open && b[i].note === note) { b[i].gate = Math.max(30, t - b[i].time); b[i].open = false; break; } }
+  };
+  async function retroWrite(p, n) {
+    const k = p + ':' + n;
+    let b = (retroBuf[k] || []).map(e => ({ ...e, gate: e.open || !e.gate ? TPS : e.gate }));
+    if (!b.length) { clipMsg(retroOn() ? 'Nothing played on ' + trackShort(p) + ' clip ' + (n + 1) + ' yet - play on it while the unit is running.' : 'Turn on Retrospective record in Settings first.'); return; }
+    const BAR = 16 * TPS, last = b.reduce((m, e) => Math.max(m, e.time + e.gate), 0);
+    let base = Math.floor(b[0].time / BAR) * BAR;
+    let bars = Math.ceil((last - base) / BAR);                       // runs to the end of the last bar played in
+    if (bars > 8) { base += (bars - 8) * BAR; bars = 8; b = b.filter(e => e.time >= base); }
+    if (!b.length) return;
+    const newLen = Math.max(1, bars) * 16;
+    if (patSel[p] !== n) { sendSelects([[p, n]]); await sleep(400); patSel[p] = n; }
+    MIDIManager.send(SEQTRAK.buildParamData(SEQTRAK.PATTERN_STEPS(p, n), [(newLen >> 7) & 0x7F, newLen & 0x7F]));
+    trackLen[p] = newLen; if (p === seqTrack) seqLen = newLen;
+    await sleep(200);
+    if (p === seqTrack) await loadTrack();
+    await rollEdit(p, [], b.map(e => ({ time: e.time - base, note: e.note, vel: e.vel, gate: Math.min(e.gate, bars * BAR) })));
+    retroBuf[k] = [];
+    madeClips.add(k); saveMade(); clipHas[p][n] = true; paintHas();
+    clipMsg('Retro: ' + b.length + ' note' + (b.length === 1 ? '' : 's') + ', ' + bars + ' bar' + (bars === 1 ? '' : 's') + ' written into ' + trackShort(p) + ' clip ' + (n + 1) + '.');
+  }
+  // v9ai: remember what the last scan found so clips show filled straight away on the next visit
+  const saveCache = () => { try { localStorage.setItem('fbClipCache', JSON.stringify(clipHas)); } catch (e) {} };
+  try { const c = JSON.parse(localStorage.getItem('fbClipCache') || 'null'); if (Array.isArray(c)) c.forEach((row, p) => row && clipHas[p] && row.forEach((v, n) => { if (n < 6 && typeof v === 'boolean') clipHas[p][n] = v; })); } catch (e) {}
   function paintHas() {
     launchGrid.querySelectorAll('.lr-clip').forEach(c => {
       const v = clipHas[+c.dataset.track][+c.dataset.pat];
@@ -1872,8 +2252,8 @@
         scanMsg = `Scanning row ${n + 1} of 6...`; paintScanMsg();
         sendSelects(SEQTRAK.TRACKS.map((t, p) => [p, n]));
         await sleep(380);
-        for (let p = 0; p < 11 && !playing; p++) { clipHas[p][n] = await clipHasNotes(p); }
-        paintHas();
+        for (let p = 0; p < 11 && !playing; p++) { setHas(p, n, await clipHasNotes(p)); }
+        paintHas(); saveCache();
       }
       scanMsg = playing ? 'Scan stopped (playback started).' : '';
     } finally {
@@ -1893,7 +2273,7 @@
   }
   let modeSet = false;
   function ensureMode() { if (!modeSet) { MIDIManager.send(SEQTRAK.buildParam(SEQTRAK.PATTERN_MODE, 1)); modeSet = true; } }
-  async function confirmPattern(p) {
+  async function confirmPattern(p, check) {
     const d = await askRetry(SEQTRAK.PATTERN_SELECT(p).addr, 500, 2);
     const was = patSel[p];
     if (d && d.length) patSel[p] = d[0];
@@ -1904,9 +2284,11 @@
       else if (seqMode === 'multi' && launchVisible()) { renderSeq(); }
     }
     if (p === seqTrack) document.querySelectorAll('.pattern-btn').forEach(b => b.classList.toggle('active', +b.dataset.pattern === patSel[p]));
+    if (check && !scanning) { const n = patSel[p]; clipHasNotes(p).then(v => { if (!scanning && patSel[p] === n) { setHas(p, n, v); paintHas(); } }); }   // v9ac: a clip filled on the unit lights up when you go to it
   }
   function launchClip(p, n) {
     ensureMode();
+    if (p !== selTrack) selectTrack(p);   // v9ai: pressing a clip makes its track the current one (app + unit)
     const c = launchGrid.querySelector(`.lr-clip[data-track="${p}"][data-pat="${n}"]`);
     if (c) c.classList.add('queued');
     queueLaunch([[p, n]]);
@@ -1978,7 +2360,7 @@
     placeM1Reset();
     m1TargetHooks.forEach(fn => fn());
   }
-  trackSelHooks.push(p => setM1Target(p));
+  trackSelHooks.push(p => { setM1Target(p); try { syncM1Pick(m1Target); } catch (e) {} });
   buildM1Targets();
 
   // ---- PLAY sub-page ----
@@ -2104,6 +2486,25 @@
       b.onclick = () => { pCat = cat; pPage = 0; buildPresetCats(); renderPresetGrid(); };
       pCats.appendChild(b);
     });
+  }
+  // v9q: whatever M1 sound the target track now holds (picked on the unit, the app or the Launchkey) is the lit tile
+  function syncM1Pick(p) {
+    if (p !== m1Target) return;
+    const k = nameKey(soundNames[p]);
+    const snd = k ? M1_SOUNDS.SOUNDS.find(x => nameKey(x.name) === k) : null;
+    if (snd) { trackLib[p] = 'm1'; try { localStorage.setItem(LIB_KEY, JSON.stringify(trackLib)); } catch (e) {} }
+    const id = snd ? snd.id : null;
+    if (id === m1Loaded && (id === null || id === m1PresetIdx)) return;
+    m1Loaded = id;
+    if (snd) {
+      m1PresetIdx = id;
+      const list = M1_SOUNDS.getByCategory(pCat), at = list.findIndex(x => x.id === id);
+      if (at < 0) { pCat = 'ALL'; if (typeof buildPresetCats === 'function') buildPresetCats(); }
+      const l2 = M1_SOUNDS.getByCategory(pCat), at2 = l2.findIndex(x => x.id === id);
+      if (at2 >= 0) pPage = Math.floor(at2 / PER_PAGE);
+      if (typeof updatePresetDisplay === 'function') updatePresetDisplay();
+    }
+    renderPresetGrid();
   }
   function renderPresetGrid() {
     const list = M1_SOUNDS.getByCategory(pCat);
@@ -2352,7 +2753,7 @@
 
   // ---- keep every label in step with what each track is ----
   onTracks(() => {
-    stripsEl.querySelectorAll('.strip[data-track]').forEach(s => { const p = +s.dataset.track; s.querySelector('.strip-name').textContent = trackShort(p); });
+    stripsEl.querySelectorAll('.strip[data-track]').forEach(s => { const p = +s.dataset.track; s.querySelector('.strip-name').textContent = trackShort(p); const t = s.querySelector('.strip-type'); if (t) t.textContent = stripTypeText(p); });
     document.querySelectorAll('.track-chip[data-track]').forEach(c => { const p = +c.dataset.track; c.textContent = trackShort(p); c.title = soundNames[p] || ''; });
     buildSound(selTrack);
     buildM1Targets();
@@ -2383,10 +2784,24 @@
       if (w && w.length) { w.shift()(pc.data); }
       else if (pc.addr[0] === 0x01 && (pc.addr[1] & 0xF0) === 0x10 && pc.addr[2] === 0x35) setSoundName(pc.addr[1] & 0x0F, SEQTRAK.decodeName(pc.data));
       else if (pc.addr[0] === 0x01 && (pc.addr[1] & 0xF0) === 0x10 && pc.addr[2] === 0x3C && pc.data.length) setTrackType(pc.addr[1] & 0x0F, pc.data[0]);
+      else if (pc.addr[0] === 0x01 && (pc.addr[1] & 0xF0) === 0x10 && pc.addr[2] === 0x33 && pc.data.length >= 2) {   // v9q: unit says a track's sound number changed
+        const p = pc.addr[1] & 0x0F, n = (pc.data[0] << 7) | pc.data[1];
+        if (p < 11 && n !== curSound[p]) onSoundChanged(p);
+      }
       else if (pc.addr[0] === 0x01 && pc.addr[1] === 0x33 && pc.addr[2] === 0x01) setTimeout(() => readTypes(true), 300);   // a drum track was re-typed
+      else if (pc.addr[0] === 0x30 && (pc.addr[1] & 0xF0) === 0x50 && pc.addr[2] === 0x0F && pc.data.length && !scanning) {   // v9ad: clip / pattern picked on the unit
+        const p = pc.addr[1] & 0x0F, n = pc.data[0];
+        if (p < 11 && n < 6 && n !== patSel[p]) {
+          patSel[p] = n; steps[p].fill(null); rollEvents[p] = null; paintClips(p);
+          if (p === seqTrack) {
+            document.querySelectorAll('.pattern-btn').forEach(b => b.classList.toggle('active', +b.dataset.pattern === n));
+            if (launchVisible()) loadTrack();
+          } else if (seqMode === 'multi' && launchVisible()) renderSeq();
+        }
+      }
       else if (pc.addr[0] === 0x70 && (pc.addr[1] & 0xF0) === 0x40) {
         const p = pc.addr[1] & 0x0F, st = pc.addr[2], d = pc.data;
-        if (p < 11 && st < 128 && !scanning) { steps[p][st] = d.length >= 6 ? { note: d[0], vel: d[1], gate: (d[4] << 7) | d[5] } : false; paintStep(p, st); }
+        if (p < 11 && st < 128 && !scanning) { steps[p][st] = d.length >= 6 ? { note: d[0], vel: d[1], gate: (d[4] << 7) | d[5] } : false; paintStep(p, st); if (d.length >= 6) markHas(p, true); }
       }
       if (pc.key === 'sx:011020' && pc.data.length) {                       // SequencerStatus: 1 playing / 0 stopped
         const on = !!pc.data[0];
@@ -2414,6 +2829,25 @@
     else if (data[0] === 0xF8 || data[0] === 0xF9) clockIn(data[0]);
     else if (data[0] === 0xFC) setPlaying(false);
   };
+
+  // v9aa: a SEQTRAK only sends SysEx / CC / Program Change over Bluetooth if its own Bluetooth settings are on (00 00 14 and 00 00 13).
+  // A new unit has them off, so names, the pad row and track follow stay empty. If it never answers, offer to switch them on.
+  let btGateAsked = false;
+  async function btGateCheck() {
+    if (btGateAsked || !MIDIManager.isBLE) return;
+    if (await askRetry([0x30, 0x40, 0x76], 600, 4)) return;           // it answers: nothing to do
+    if (!MIDIManager.isBLE) return;
+    btGateAsked = true;
+    const say = (t, bad) => { midiStatusText.textContent = t; midiStatusText.style.color = bad ? '#e04040' : '#40c060'; };
+    if (!confirm('Your SEQTRAK is connected by Bluetooth but is not sending any data back (track names, pads, preset changes).\n\nIts Bluetooth data settings are probably switched off.\n\nTurn them on now? This changes two settings on the SEQTRAK (Bluetooth MIDI transmit SysEx, and transmit CC / Program Change). You can turn them off again in the Yamaha app.')) {
+      say('Bluetooth is connected but the SEQTRAK is not sending data back (names, pads). Its Bluetooth data settings are off.', true); return;
+    }
+    MIDIManager.send(SEQTRAK.buildParam([0x00, 0x00, 0x14], 1));
+    MIDIManager.send(SEQTRAK.buildParam([0x00, 0x00, 0x13], 0x70));
+    await new Promise(r => setTimeout(r, 600));
+    if (await askRetry([0x30, 0x40, 0x76], 600, 4)) { say('Bluetooth data turned on - reading your SEQTRAK...'); syncAll(); }
+    else say('Still no reply over Bluetooth. Plug the SEQTRAK in by USB once, or hold ALL + SWING and reconnect.', true);
+  }
 
   // read everything on screen once connected
   function syncAll() {
@@ -2458,7 +2892,7 @@
   // Bluetooth status light: green connected, amber reconnecting, red lost (tap MIDI to retry)
   MIDIManager.onBleState = st => {
     midiBtn.classList.toggle('reconnecting', st === 'reconnecting');
-    if (st === 'connected') { updateMidiStatus(true, BLEMidi.name()); setTimeout(syncAll, 600); }
+    if (st === 'connected') { updateMidiStatus(true, BLEMidi.name()); setTimeout(syncAll, 600); setTimeout(btGateCheck, 2500); }
     else if (st === 'reconnecting') { midiBtn.classList.remove('connected'); midiBtn.querySelector('.midi-label').textContent = 'RECONNECTING...'; }
     else if (st === 'lost') { updateMidiStatus(false); midiBtn.querySelector('.midi-label').textContent = 'BT LOST - TAP'; }
   };

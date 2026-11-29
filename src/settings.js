@@ -116,7 +116,8 @@
   // ---- v9p: app settings (kept on this device, not on the SEQTRAK) ----
   const app = document.createElement('div'); app.className = 'section-panel set-panel set-app';
   app.innerHTML = '<div class="section-title" style="color:var(--fb-blue)"><span class="dot" style="background:var(--fb-blue)"></span>CLIP LAUNCH (THIS APP)</div>' +
-    '<div class="set-row"><div class="set-label"><span>Launch on</span><small>when a tapped clip or row starts while playing</small></div><div class="set-ctl" id="set-launchq"></div></div>';
+    '<div class="set-row"><div class="set-label"><span>Launch on</span><small>when a tapped clip or row starts while playing</small></div><div class="set-ctl" id="set-launchq"></div></div>' +
+    '<div class="set-row"><div class="set-label"><span>Retrospective record</span><small>keeps the last 8 bars you play on the SEQTRAK; clip menu > RETRO writes them into that clip</small></div><div class="set-ctl" id="set-retro"></div></div>';
   const lq = app.querySelector('#set-launchq');
   let cur = 'bar'; try { cur = localStorage.getItem('fbLaunchQ') || (localStorage.getItem('fbLaunchQuant') === '0' ? 'now' : 'bar'); } catch (e) {}
   [['now', 'NOW'], ['beat', 'BEAT'], ['bar', '1 BAR'], ['2bar', '2 BARS']].forEach(([v, t]) => {
@@ -124,12 +125,56 @@
     b.onclick = () => { try { localStorage.setItem('fbLaunchQ', v); } catch (e) {} lq.querySelectorAll('button').forEach(x => x.classList.toggle('active', x === b)); };
     lq.appendChild(b);
   });
+  { const rc = app.querySelector('#set-retro'); let on = false; try { on = localStorage.getItem('fbRetro') === '1'; } catch (e) {}
+    [['0', 'OFF'], ['1', 'ON']].forEach(([v, t]) => { const b = document.createElement('button'); b.className = 'set-opt' + ((v === '1') === on ? ' active' : ''); b.textContent = t;
+      b.onclick = () => { try { localStorage.setItem('fbRetro', v); } catch (e) {} rc.querySelectorAll('button').forEach(x => x.classList.toggle('active', x === b)); }; rc.appendChild(b); }); }
   page.appendChild(app);
+  // v9s: MIDI LOG - what goes to and comes back from the SEQTRAK, so a screenshot shows what the unit really does
+  const lg = document.createElement('div'); lg.className = 'set-sec set-app';
+  lg.innerHTML = '<div class="section-title" style="color:var(--fb-blue)"><span class="dot" style="background:var(--fb-blue)"></span>MIDI LOG (FOR FIXING THINGS)</div>' +
+    '<div class="set-row"><div class="set-label"><span>Record messages</span><small>turn on, do the thing on the SEQTRAK, come back and screenshot</small></div><div class="set-ctl" id="set-log-ctl"></div></div>' +
+    '<pre id="set-log" class="set-log"></pre>';
+  page.appendChild(lg);
+  const logEl = lg.querySelector('#set-log'), logCtl = lg.querySelector('#set-log-ctl');
+  let logOn = false, logLines = [], logPatched = false, logT0 = 0, logLast = {};
+  const hx = a => Array.from(a).map(b => b.toString(16).padStart(2, '0')).join(' ');
+  function logAdd(dir, bytes) {
+    if (!logOn || !bytes || !bytes.length) return;
+    const b0 = bytes[0]; if (b0 === 0xF8 || b0 === 0xFE) return;
+    let h = hx(bytes);
+    if (b0 === 0xF0) {
+      // v9t: leave out the app's once-a-second "which track / which sound?" check unless the answer changed
+      if (/^f0 43 30 7f 1c 0c (01 10 27|01 1[0-9a] 33) f7$/.test(h)) return;
+      const m = h.match(/^f0 43 10 7f 1c 0c (01 10 27|01 1[0-9a] 33) (.*)$/);
+      if (m) { if (logLast[m[1]] === m[2]) return; logLast[m[1]] = m[2]; }
+      h = h.replace(/^f0 43 [13]0 7f 1c 0c /, '');            // drop the Yamaha header
+    }
+    logLines.push(((performance.now() - logT0) / 1000).toFixed(1).padStart(6) + (dir === 'in' ? '  IN  ' : '  OUT ') + h);
+    if (logLines.length > 200) logLines.shift();
+    logEl.textContent = logLines.slice().reverse().join('\n');
+  }
+  function logPatch() {
+    if (logPatched) return; logPatched = true;
+    const send = MIDIManager.send.bind(MIDIManager);
+    MIDIManager.send = m => { try { if (m && m.length && typeof m[0] === 'object') Array.from(m).forEach(x => logAdd('out', x)); else logAdd('out', m); } catch (e) {} return send(m); };
+    const inj = MIDIManager.onMidiMessage;
+    MIDIManager.onMidiMessage = d => { try { logAdd('in', d); } catch (e) {} return inj && inj(d); };
+  }
+  [['on', 'START'], ['off', 'STOP'], ['clr', 'CLEAR']].forEach(([v, t]) => {
+    const b = document.createElement('button'); b.className = 'set-opt'; b.textContent = t;
+    b.onclick = () => {
+      if (v === 'on') { logPatch(); if (!logLines.length) logT0 = performance.now(); logOn = true; }
+      if (v === 'off') logOn = false;
+      if (v === 'clr') { logLines = []; logT0 = performance.now(); logEl.textContent = ''; }
+      logCtl.querySelectorAll('button').forEach((x, i) => x.classList.toggle('active', i === 0 ? logOn : (i === 1 ? !logOn : false)));
+    };
+    logCtl.appendChild(b);
+  });
   const foot = document.createElement('p'); foot.className = 'set-foot';
   foot.textContent = 'Changes go to the unit as you make them and stay there. Greyed rows have not been read from the unit yet. USB / Bluetooth on-off, USB role and Wi-Fi are left out so this app cannot cut itself off.';
   page.appendChild(foot);
   const credit = document.createElement('p'); credit.className = 'fb-credit';
-  credit.innerHTML = 'Made by <b class="c-fb">Fullban</b> \u00b7 built with <b class="c-cl">Claude</b>';
+  credit.innerHTML = '<span class="fb-ver">v9ao</span> \u00b7 Made by <b class="c-fb">Fullban</b> \u00b7 built with <b class="c-cl">Claude</b>';
   page.appendChild(credit);
 
   // ---- read: paced Parameter Requests ----

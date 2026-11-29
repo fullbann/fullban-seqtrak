@@ -37,11 +37,13 @@
   window.__fbVizIn = d => {
     const st = d[0] & 0xF0, ch = d[0] & 0x0F;
     if (st === 0x90 && d[2] > 0 && ch < N) {
+      try { window.__fbNoteSeen && window.__fbNoteSeen(ch); window.__fbRetro && window.__fbRetro(ch, d[1], d[2], true); } catch (e) {}
       const v = 0.35 + 0.65 * (d[2] / 127);
       level[ch] = Math.max(level[ch], v); peak[ch] = Math.max(peak[ch], v);
       held[ch]++; hold[ch] = v * 0.8;
       if (!seen) { seen = true; hint.textContent = ''; }
     } else if ((st === 0x80 || (st === 0x90 && d[2] === 0)) && ch < N) {
+      try { window.__fbRetro && window.__fbRetro(ch, d[1], 0, false); } catch (e) {}
       held[ch] = Math.max(0, held[ch] - 1);
     } else if (d[0] === 0xFA) { clk = 0; beat = 1; held.fill(0); }
     else if (d[0] === 0xFC) { held.fill(0); }

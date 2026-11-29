@@ -43,4 +43,4 @@ Parameter addresses come from the community protocol docs: [jaeggerr/seqtrak-doc
 Made by **Fullban** · built with **Claude**. Not affiliated with Yamaha; SEQTRAK is a Yamaha trademark.
 
 ## Build (for tinkerers)
-The file served here is the single bundled `index.html`. `src/` holds an older split-out copy and may be behind it.
+The file served here is the single bundled `index.html`, built from `src/`. Edit `src/`, then run `cd src && python build.py ../index.html`. `python src/verify.py` rebuilds and checks the result is identical to the shipped `index.html`, so the two can't drift apart again.

@@ -366,6 +366,7 @@ const MIDIManager = (() => {
     sendDxOp,
     diag,
     connectBLE, autoBLE,
+    get isBLE() { return bleOn; },
     set onBleState(fn) { onBleState = fn; },
     bleSupported: () => (typeof BLEMidi !== 'undefined') && BLEMidi.supported(),
     inject: (d) => { if (onMidiMessage) onMidiMessage(d); },   // test hook: feed a message as if it came from the unit
@@ -373,6 +374,7 @@ const MIDIManager = (() => {
     set onConnect(fn) { onConnect = fn; },
     set onDisconnect(fn) { onDisconnect = fn; },
     set onMidiMessage(fn) { onMidiMessage = fn; },
+    get onMidiMessage() { return onMidiMessage; },
   };
 
 })();
