@@ -20,6 +20,8 @@ The SEQTRAK has a setting (Bluetooth SysEx) that decides whether it sends anythi
 - Clip launcher: tap a clip to launch it (picks that track too), double-tap a filled clip to launch and play, double-tap an empty clip to create it. Press-and-hold a clip for Piano roll / Step / Copy / Paste / New / Retro / Delete. **STOP ALL** and scene buttons under the grid.
 - Piano roll with touch: draw, select (drag a box), drag the highlight to move, copy/paste, pinch to zoom, two fingers to pan.
 - **Retrospective record** (Settings, off by default): keeps the last 8 bars you play on the unit; *Retro* in a clip's menu writes them into that clip and sets its length to the bars played.
+- **Sounds without M1:** on **MAIN MIX**, tap a track's name to open its sound panel and pick from Yamaha's built-in (AWM2) sounds. When you turn a track into a synth track the app asks "AWM2 or M1?" - choose AWM2 if you don't have the M1 sounds. Everyone can do this.
+- **M-ONE page:** needs the 100 M1 sounds already installed on your SEQTRAK. If they aren't, the app says so and the page won't do anything useful - use MAIN MIX instead.
 - **Your own M-One sounds:** on the library page tap **IMPORT BANKS** and pick your own `.syx`, `.m1b` or `.m1lib` files (several at once is fine). They are stored in your browser on that device only - nothing is uploaded or shared, and no sound banks come with the app.
 - Supports your MIDI controller - plug it in and use it the way you normally would.
 
