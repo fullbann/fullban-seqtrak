@@ -2916,6 +2916,7 @@ const MIDIManager = (() => {
     sendDxOp,
     diag,
     connectBLE, autoBLE,
+    get isBLE() { return bleOn; },
     set onBleState(fn) { onBleState = fn; },
     bleSupported: () => (typeof BLEMidi !== 'undefined') && BLEMidi.supported(),
     inject: (d) => { if (onMidiMessage) onMidiMessage(d); },   // test hook: feed a message as if it came from the unit
@@ -5581,6 +5582,25 @@ const MIDIManager = (() => {
     else if (data[0] === 0xFC) setPlaying(false);
   };
 
+  // v9aa: a SEQTRAK only sends SysEx / CC / Program Change over Bluetooth if its own Bluetooth settings are on (00 00 14 and 00 00 13).
+  // A new unit has them off, so names, the pad row and track follow stay empty. If it never answers, offer to switch them on.
+  let btGateAsked = false;
+  async function btGateCheck() {
+    if (btGateAsked || !MIDIManager.isBLE) return;
+    if (await askRetry([0x30, 0x40, 0x76], 600, 4)) return;           // it answers: nothing to do
+    if (!MIDIManager.isBLE) return;
+    btGateAsked = true;
+    const say = (t, bad) => { midiStatusText.textContent = t; midiStatusText.style.color = bad ? '#e04040' : '#40c060'; };
+    if (!confirm('Your SEQTRAK is connected by Bluetooth but is not sending any data back (track names, pads, preset changes).\n\nIts Bluetooth data settings are probably switched off.\n\nTurn them on now? This changes two settings on the SEQTRAK (Bluetooth MIDI transmit SysEx, and transmit CC / Program Change). You can turn them off again in the Yamaha app.')) {
+      say('Bluetooth is connected but the SEQTRAK is not sending data back (names, pads). Its Bluetooth data settings are off.', true); return;
+    }
+    MIDIManager.send(SEQTRAK.buildParam([0x00, 0x00, 0x14], 1));
+    MIDIManager.send(SEQTRAK.buildParam([0x00, 0x00, 0x13], 0x70));
+    await new Promise(r => setTimeout(r, 600));
+    if (await askRetry([0x30, 0x40, 0x76], 600, 4)) { say('Bluetooth data turned on - reading your SEQTRAK...'); syncAll(); }
+    else say('Still no reply over Bluetooth. Plug the SEQTRAK in by USB once, or hold ALL + SWING and reconnect.', true);
+  }
+
   // read everything on screen once connected
   function syncAll() {
     const defs = [SEQTRAK.MASTER_VOLUME, SEQTRAK.HP_VOLUME];
@@ -5624,7 +5644,7 @@ const MIDIManager = (() => {
   // Bluetooth status light: green connected, amber reconnecting, red lost (tap MIDI to retry)
   MIDIManager.onBleState = st => {
     midiBtn.classList.toggle('reconnecting', st === 'reconnecting');
-    if (st === 'connected') { updateMidiStatus(true, BLEMidi.name()); setTimeout(syncAll, 600); }
+    if (st === 'connected') { updateMidiStatus(true, BLEMidi.name()); setTimeout(syncAll, 600); setTimeout(btGateCheck, 2500); }
     else if (st === 'reconnecting') { midiBtn.classList.remove('connected'); midiBtn.querySelector('.midi-label').textContent = 'RECONNECTING...'; }
     else if (st === 'lost') { updateMidiStatus(false); midiBtn.querySelector('.midi-label').textContent = 'BT LOST - TAP'; }
   };
@@ -5809,7 +5829,7 @@ const MIDIManager = (() => {
   foot.textContent = 'Changes go to the unit as you make them and stay there. Greyed rows have not been read from the unit yet. USB / Bluetooth on-off, USB role and Wi-Fi are left out so this app cannot cut itself off.';
   page.appendChild(foot);
   const credit = document.createElement('p'); credit.className = 'fb-credit';
-  credit.innerHTML = '<span class="fb-ver">v9z</span> \u00b7 Made by <b class="c-fb">Fullban</b> \u00b7 built with <b class="c-cl">Claude</b>';
+  credit.innerHTML = '<span class="fb-ver">v9aa</span> \u00b7 Made by <b class="c-fb">Fullban</b> \u00b7 built with <b class="c-cl">Claude</b>';
   page.appendChild(credit);
 
   // ---- read: paced Parameter Requests ----
