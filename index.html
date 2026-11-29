@@ -5010,7 +5010,7 @@ const MIDIManager = (() => {
   // pattern be read while it is the selected one, so the scan steps every track through its six patterns and
   // puts the selection back - only while stopped, or you would hear it.
   const clipHas = Array.from({ length: 11 }, () => new Array(6).fill(null));
-  // v9ag: a clip made with NEW (or pasted into) counts as created and is drawn highlighted whether or not it holds notes yet
+  // v9ah: a clip made with NEW (or pasted into) counts as created and is drawn highlighted whether or not it holds notes yet
   const madeClips = new Set(); try { JSON.parse(localStorage.getItem('fbMadeClips') || '[]').forEach(k => madeClips.add(k)); } catch (e) {}
   madeClips.forEach(k => { const [mp, mn] = k.split(':').map(Number); if (clipHas[mp] && mn < 6) clipHas[mp][mn] = true; });
   const saveMade = () => { try { localStorage.setItem('fbMadeClips', JSON.stringify([...madeClips])); } catch (e) {} };
@@ -5084,6 +5084,7 @@ const MIDIManager = (() => {
   }
   function launchClip(p, n) {
     ensureMode();
+    if (p !== selTrack) selectTrack(p);   // v9ah: pressing a clip makes its track the current one (app + unit)
     const c = launchGrid.querySelector(`.lr-clip[data-track="${p}"][data-pat="${n}"]`);
     if (c) c.classList.add('queued');
     queueLaunch([[p, n]]);
@@ -5872,7 +5873,7 @@ const MIDIManager = (() => {
   foot.textContent = 'Changes go to the unit as you make them and stay there. Greyed rows have not been read from the unit yet. USB / Bluetooth on-off, USB role and Wi-Fi are left out so this app cannot cut itself off.';
   page.appendChild(foot);
   const credit = document.createElement('p'); credit.className = 'fb-credit';
-  credit.innerHTML = '<span class="fb-ver">v9ag</span> \u00b7 Made by <b class="c-fb">Fullban</b> \u00b7 built with <b class="c-cl">Claude</b>';
+  credit.innerHTML = '<span class="fb-ver">v9ah</span> \u00b7 Made by <b class="c-fb">Fullban</b> \u00b7 built with <b class="c-cl">Claude</b>';
   page.appendChild(credit);
 
   // ---- read: paced Parameter Requests ----
