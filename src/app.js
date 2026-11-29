@@ -1673,6 +1673,36 @@
     btn('ALL', () => { evs.forEach(e => pr.sel.add(e.idx)); renderSeq(); });
     btn('DELETE', () => { const s = selEvs(); pr.sel.clear(); if (s.length) rollEdit(p, s, []); }, 'danger');
     wrap.appendChild(tb);
+    // v9ar: VELOCITY TYPES - reshape the velocity of the highlighted notes (all notes on the track when none are highlighted)
+    const vtb = document.createElement('div'); vtb.className = 'pr-tb pr-vtb';
+    const vtl = document.createElement('span'); vtl.className = 'pr-lbl'; vtl.textContent = 'VELOCITY'; vtb.appendChild(vtl);
+    const vin = document.createElement('input'); vin.type = 'number'; vin.min = 1; vin.max = 127; vin.value = pr.vel; vin.className = 'pr-vnum';
+    vin.title = 'Velocity for new notes and FIXED; the loud end of ACCENT and the RAMPs';
+    vin.onchange = () => { pr.vel = Math.max(1, Math.min(127, Math.round(+vin.value) || 100)); vin.value = pr.vel; };
+    vtb.appendChild(vin);
+    const vtyp = document.createElement('span'); vtyp.className = 'pr-lbl'; vtyp.textContent = 'TYPE'; vtb.appendChild(vtyp);
+    const applyVel = k => {
+      const hi = pr.vel, lo = Math.max(1, Math.round(hi * 0.3)), cl = v => Math.max(1, Math.min(127, Math.round(v)));
+      const s = (pr.sel.size ? selEvs() : evs.filter(e => e.time < total)).slice().sort((a, b) => a.time - b.time || a.note - b.note);
+      if (!s.length) { seqMsg.textContent = 'VELOCITY TYPE: no notes on this clip yet.'; return; }
+      const times = [...new Set(s.map(e => e.time))], last = Math.max(1, times.length - 1);
+      const want = e => {
+        if (k === 'fixed') return hi;
+        if (k === 'accent') return Math.round((e.time - rollOff(p)) / TPS) % 4 === 0 ? hi : cl(hi * 0.6);
+        if (k === 'human') return cl(e.vel + Math.round((Math.random() * 2 - 1) * 12));
+        const f = times.indexOf(e.time) / last;
+        return cl(k === 'up' ? lo + (hi - lo) * f : hi - (hi - lo) * f);
+      };
+      const ch = s.map(e => [e, want(e)]).filter(([e, v]) => v !== e.vel);
+      pr.sel.clear();
+      if (!ch.length) { renderSeq(); return; }
+      rollEdit(p, ch.map(c => c[0]), ch.map(([e, v]) => ({ time: e.time, note: e.note, vel: v, gate: e.gate })));
+    };
+    [['FIXED', 'fixed'], ['ACCENT', 'accent'], ['HUMANIZE', 'human'], ['RAMP UP', 'up'], ['RAMP DOWN', 'down']].forEach(([t, k]) => {
+      const b = document.createElement('button'); b.className = 'pr-btn'; b.textContent = t; b.onclick = () => applyVel(k); vtb.appendChild(b);
+    });
+    const vh = document.createElement('span'); vh.className = 'pr-vhint'; vh.textContent = pr.sel.size ? pr.sel.size + ' highlighted' : 'nothing highlighted = whole clip'; vtb.appendChild(vh);
+    wrap.appendChild(vtb);
     // grid
     const area = document.createElement('div'); area.className = 'pr-area';
     const keys = document.createElement('div'); keys.className = 'pr-keys';
