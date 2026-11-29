@@ -4928,8 +4928,10 @@ const MIDIManager = (() => {
       launchGrid.appendChild(r);
     }
     const sr = document.createElement('div'); sr.className = 'cg-scan';
-    sr.innerHTML = '<button class="cg-scan-btn" id="clip-scan">SCAN CLIPS</button><span id="clip-scan-msg"></span>';
+    sr.innerHTML = '<button class="cg-scan-btn" id="clip-stopall" style="background:#c03030;color:#fff">&#9632; STOP ALL</button> <button class="cg-scan-btn" id="clip-scan">SCAN CLIPS</button> <button class="cg-scan-btn" id="clip-clearmade" title="Forget the clips you made with NEW">CLEAR MADE</button><span id="clip-scan-msg"></span>';
     launchGrid.appendChild(sr);
+    document.getElementById('clip-stopall').onclick = () => { MIDIManager.send(new Uint8Array([0xFC])); setPlaying(false); const m = document.getElementById('clip-scan-msg'); if (m) m.textContent = ' Stopped.'; };
+    document.getElementById('clip-clearmade').onclick = () => { madeClips.clear(); saveMade(); for (let p = 0; p < 11; p++) for (let n = 0; n < 6; n++) if (clipHas[p][n] === true) clipHas[p][n] = null; renderClips(); const m = document.getElementById('clip-scan-msg'); if (m) m.textContent = ' Cleared - press SCAN CLIPS to re-read.'; };
     sr.querySelector('#clip-scan').onclick = () => scanClips();
     paintScanMsg();
     if (!scanAuto && MIDIManager.isConnected()) { scanAuto = true; setTimeout(() => { if (!playing && !busy) scanClips(); }, 6000); }
@@ -5008,7 +5010,7 @@ const MIDIManager = (() => {
   // pattern be read while it is the selected one, so the scan steps every track through its six patterns and
   // puts the selection back - only while stopped, or you would hear it.
   const clipHas = Array.from({ length: 11 }, () => new Array(6).fill(null));
-  // v9af: a clip made with NEW (or pasted into) counts as created and is drawn highlighted whether or not it holds notes yet
+  // v9ag: a clip made with NEW (or pasted into) counts as created and is drawn highlighted whether or not it holds notes yet
   const madeClips = new Set(); try { JSON.parse(localStorage.getItem('fbMadeClips') || '[]').forEach(k => madeClips.add(k)); } catch (e) {}
   madeClips.forEach(k => { const [mp, mn] = k.split(':').map(Number); if (clipHas[mp] && mn < 6) clipHas[mp][mn] = true; });
   const saveMade = () => { try { localStorage.setItem('fbMadeClips', JSON.stringify([...madeClips])); } catch (e) {} };
@@ -5870,7 +5872,7 @@ const MIDIManager = (() => {
   foot.textContent = 'Changes go to the unit as you make them and stay there. Greyed rows have not been read from the unit yet. USB / Bluetooth on-off, USB role and Wi-Fi are left out so this app cannot cut itself off.';
   page.appendChild(foot);
   const credit = document.createElement('p'); credit.className = 'fb-credit';
-  credit.innerHTML = '<span class="fb-ver">v9af</span> \u00b7 Made by <b class="c-fb">Fullban</b> \u00b7 built with <b class="c-cl">Claude</b>';
+  credit.innerHTML = '<span class="fb-ver">v9ag</span> \u00b7 Made by <b class="c-fb">Fullban</b> \u00b7 built with <b class="c-cl">Claude</b>';
   page.appendChild(credit);
 
   // ---- read: paced Parameter Requests ----
