@@ -174,7 +174,7 @@
   foot.textContent = 'Changes go to the unit as you make them and stay there. Greyed rows have not been read from the unit yet. USB / Bluetooth on-off, USB role and Wi-Fi are left out so this app cannot cut itself off.';
   page.appendChild(foot);
   const credit = document.createElement('p'); credit.className = 'fb-credit';
-  credit.innerHTML = '<span class="fb-ver">v9au</span> \u00b7 Made by <b class="c-fb">Fullban</b> \u00b7 built with <b class="c-cl">Claude</b>';
+  credit.innerHTML = '<span class="fb-ver">v9av</span> \u00b7 Made by <b class="c-fb">Fullban</b> \u00b7 built with <b class="c-cl">Claude</b>';
   page.appendChild(credit);
 
   // ---- read: paced Parameter Requests ----

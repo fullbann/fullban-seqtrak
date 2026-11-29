@@ -1251,3 +1251,5 @@ button { touch-action: manipulation; }
 .mt-cell.veldrag { outline: 2px solid #fff; z-index: 3; }
 .mt-cell.veldrag span { color: #fff; text-shadow: 0 0 4px #000; font-size: 12px; }
 .pad64 .seq-step.has-roll { touch-action: none; }
+.pr-sus { position: relative; height: 34px; margin: 4px 0 0 46px; border: 1px solid #1c2836; border-radius: 6px; background: #070b10; overflow: hidden; cursor: crosshair; touch-action: none; }
+.pr-sspan { position: absolute; top: 14px; bottom: 4px; background: #3aa0ff; border-radius: 3px; box-shadow: 0 0 8px #3aa0ff; pointer-events: none; }

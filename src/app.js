@@ -2121,7 +2121,31 @@
     });
     const vlab = document.createElement('div'); vlab.className = 'pr-vlab'; vlab.textContent = 'VELOCITY';
     vl.appendChild(vlab);
-    inner.appendChild(vl); scr.appendChild(inner); wrap.appendChild(scr);
+    inner.appendChild(vl);
+    // v9av: SUSTAIN lane. The SEQTRAK stores a CC 64 in a clip but ignores it on playback (tested 29 Nov on the unit), so the
+    // pedal is applied as note length: drag along the lane where the pedal is down, and every note that STARTS inside the
+    // drag is stretched to where the pedal comes up (notes already longer are left alone). Snaps to GRID; UNDO puts it back.
+    const sl = document.createElement('div'); sl.className = 'pr-sus';
+    const slab = document.createElement('div'); slab.className = 'pr-vlab'; slab.textContent = 'SUSTAIN - drag where the pedal is down'; sl.appendChild(slab);
+    const span = document.createElement('div'); span.className = 'pr-sspan'; span.style.display = 'none'; sl.appendChild(span);
+    let sd = null;
+    const tAt = ev => { const r = sl.getBoundingClientRect(); return Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)) * total; };
+    const susSnap = t => Math.max(0, Math.min(total, Math.round(t / pr.grid) * pr.grid));
+    const drawSpan = () => { const a = Math.min(sd.a, sd.b), b = Math.max(sd.a, sd.b); span.style.display = ''; span.style.left = pct(a); span.style.width = pct(Math.max(b - a, 1)); };
+    sl.addEventListener('pointerdown', ev => { if (busy || ev.button > 0) return; ev.preventDefault(); try { sl.setPointerCapture(ev.pointerId); } catch (x) {} sd = { a: susSnap(tAt(ev)), id: ev.pointerId }; sd.b = sd.a; drawSpan(); });
+    sl.addEventListener('pointermove', ev => { if (!sd || ev.pointerId !== sd.id) return; sd.b = susSnap(tAt(ev)); drawSpan(); });
+    const susEnd = ev => {
+      if (!sd || ev.pointerId !== sd.id) return;
+      const a = Math.min(sd.a, sd.b) + rollOff(p), b = Math.max(sd.a, sd.b) + rollOff(p); sd = null;
+      if (b - a < pr.grid) { span.style.display = 'none'; seqMsg.textContent = 'SUSTAIN: drag along the lane - from where the pedal goes down to where it comes up.'; return; }
+      const hit = evs.filter(e => e.time >= a && e.time < b && b - e.time > e.gate);
+      if (!hit.length) { span.style.display = 'none'; seqMsg.textContent = 'SUSTAIN: no notes start inside that stretch (or they already ring that long).'; return; }
+      seqMsg.textContent = 'SUSTAIN: stretching ' + hit.length + ' note' + (hit.length > 1 ? 's' : '') + ' to the pedal-up point...';
+      rollEdit(p, hit, hit.map(e => ({ time: e.time, note: e.note, vel: e.vel, gate: Math.min(16383, Math.round(b - e.time)) })));
+    };
+    sl.addEventListener('pointerup', susEnd); sl.addEventListener('pointercancel', susEnd);
+    inner.appendChild(sl);
+    scr.appendChild(inner); wrap.appendChild(scr);
     scr.addEventListener('wheel', ev => { ev.preventDefault(); if (ev.ctrlKey) setZoomX(pr.zx * (ev.deltaY < 0 ? 1.25 : 0.8), ev.clientX); else if (ev.shiftKey) scr.scrollLeft += ev.deltaY; else { const lo = Math.max(0, Math.min(127 - pr.rows, pr.lowest + (ev.deltaY < 0 ? 2 : -2))); if (lo !== pr.lowest) { pr.lowest = lo; const sl = scr.scrollLeft; renderSeq(); const ns = seqBody.querySelector('.pr-scr'); if (ns) ns.scrollLeft = sl; } } }, { passive: false });
     seqBody.appendChild(wrap);
     // start scrolled so the notes are in view
