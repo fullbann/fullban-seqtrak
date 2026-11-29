@@ -1247,6 +1247,22 @@ button { touch-action: manipulation; }
 /* v9s: MIDI log */
 .set-log { max-height: 320px; overflow: auto; background: #070b10; border: 1px solid #1e2834; border-radius: 6px; padding: 8px 10px; font: 11px/1.45 ui-monospace, Consolas, monospace; color: #9fe0b0; white-space: pre; margin: 6px 0 0; min-height: 40px; }
 
+/* v9as: drum hit velocity - darker top = softer hit; drag a lit pad up/down */
+.seq-step .vf { position: absolute; left: 0; right: 0; top: 0; height: 0; background: rgba(0,0,0,.55); pointer-events: none; border-radius: inherit; }
+.pad64 .seq-step.on { touch-action: none; }
+.seq-step i { z-index: 1; }
+.seq-step span { position: relative; z-index: 1; }
+.seq-step.veldrag { outline: 2px solid #fff; z-index: 3; }
+.seq-step.veldrag span { color: #fff; text-shadow: 0 0 4px #000; font-size: 14px; }
+.step-edit { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; flex-wrap: wrap; }
+.mt-cell { overflow: hidden; }
+.mt-cell .vf { position: absolute; left: 0; right: 0; top: 0; height: 0; background: rgba(0,0,0,.55); pointer-events: none; }
+.mt-cell span { position: relative; z-index: 1; font-size: 9px; font-weight: 900; color: #001; }
+.mt-cell.on { touch-action: none; }
+.mt-cell.veldrag { outline: 2px solid #fff; z-index: 3; }
+.mt-cell.veldrag span { color: #fff; text-shadow: 0 0 4px #000; font-size: 12px; }
+.pad64 .seq-step.has-roll { touch-action: none; }
+
 </style>
 </head>
 <body>
@@ -1792,6 +1808,9 @@ const SEQTRAK = (() => {
     add: (p, step, note, vel, gate) => buildParamData([0x70, 0x00 | p, 0x00], [step, note & 0x7F, vel & 0x7F, (gate >> 7) & 0x7F, gate & 0x7F]),
     del: (p, step) => buildParamData([0x70, 0x20 | p, 0x00], [step]),
     readAddr: (p, step) => [0x70, 0x40 | p, step],
+    // v9at: change one attribute of a lit step (70 1p aa: 00 micro timing, 01 velocity, 03 retrigger, 04 chance) - verified on hardware (seqtrak-docs)
+    set: (p, attr, step, v) => buildParamData([0x70, 0x10 | p, attr], [step, v & 0x7F]),
+    chanceAddr: (p, step) => [0x70, 0x60 | p, step],
   };
   // ---- Piano rolls (04-sequencer-editing) ----
   // Synth block 72-75 for parts 7-10, numbered locally (t = part - 7), verified on hardware.
@@ -3951,10 +3970,14 @@ const MIDIManager = (() => {
   // ---- note engine ----
   let busy = false;
   function setBusy(v, msg) { busy = v; seqBody.classList.toggle('busy', v); if (msg) seqMsg.textContent = msg; }
+  // v9at: a drum step keeps note, velocity, retrigger (ratchet), micro timing (nudge) and gate; chance is read on its own (70 6p ss)
+  function stepOf(d) { return d && d.length >= 6 ? { note: d[0], vel: d[1], rt: d[2], mt: d[3], gate: (d[4] << 7) | d[5] } : false; }
   async function readStep(p, s) {
     const d = await askRetry(SEQTRAK.STEP.readAddr(p, s), 450, 2);
     if (d === null) return;
-    steps[p][s] = d.length >= 6 ? { note: d[0], vel: d[1], gate: (d[4] << 7) | d[5] } : false;
+    const was = steps[p][s];
+    steps[p][s] = stepOf(d);
+    if (was && steps[p][s] && was.ch != null) steps[p][s].ch = was.ch;
     paintStep(p, s);
   }
   // v9ac: whatever is read from the unit for a track's selected clip also says whether that clip holds notes (notes added on the SEQTRAK itself)
@@ -4015,7 +4038,7 @@ const MIDIManager = (() => {
     undoBtn.title = undoStack.length ? 'Undo: ' + undoStack[undoStack.length - 1].label : 'Nothing to undo';
   }
   function snapTrack(p) {
-    if (isDrumPart(p)) return { p, pat: patSel[p], drum: true, steps: steps[p].map(v => (v ? { note: v.note, vel: v.vel, gate: v.gate } : v)) };
+    if (isDrumPart(p)) return { p, pat: patSel[p], drum: true, steps: steps[p].map(v => (v ? { ...v } : v)) };
     if (rollEvents[p] === null) return null;
     return { p, pat: patSel[p], drum: false, notes: rollEvents[p].map(e => ({ time: e.time, note: e.note, vel: e.vel, gate: e.gate })) };
   }
@@ -4033,10 +4056,10 @@ const MIDIManager = (() => {
       const want = sn.steps[s], cur = steps[p][s];
       if (want === null) continue;                                   // was never read: leave it alone
       if (cur !== null && !want && !cur) continue;
-      if (want && cur && want.note === cur.note && want.vel === cur.vel && want.gate === cur.gate) continue;
+      if (want && cur && ['note', 'vel', 'gate', 'rt', 'mt', 'ch'].every(k => want[k] === cur[k])) continue;
       if (cur !== false) MIDIManager.send(SEQTRAK.STEP.del(p, s));
-      if (want) MIDIManager.send(SEQTRAK.STEP.add(p, s, want.note, want.vel, want.gate));
-      steps[p][s] = want ? { note: want.note, vel: want.vel, gate: want.gate } : false;
+      if (want) { MIDIManager.send(SEQTRAK.STEP.add(p, s, want.note, want.vel, want.gate)); stepExtras(p, s, want); }
+      steps[p][s] = want ? { ...want } : false;
       await sleep(8);
     }
   }
@@ -4070,7 +4093,7 @@ const MIDIManager = (() => {
         const n = ln && ln.length >= 2 ? Math.max(1, Math.min(128, (ln[0] << 7) | ln[1])) : (trackLen[p] || 16);
         for (let s = 0; s < n; s++) {
           const d = await askRetry(SEQTRAK.STEP.readAddr(p, s), 450, 2);
-          if (d !== null) steps[p][s] = d.length >= 6 ? { note: d[0], vel: d[1], gate: (d[4] << 7) | d[5] } : false;
+          if (d !== null) steps[p][s] = stepOf(d);
         }
       } else await readRoll(p);
       snaps.push(snapTrack(p));
@@ -4121,6 +4144,10 @@ const MIDIManager = (() => {
     else if (seqMode === 'multi') renderMulti();
     else if (seqMode === 'stoch') renderStoch();
     else renderRoll();
+    // v9au: the DRAG EDITS bar sits above whichever pad grid the page drew (STEP, CHORD, STOCHASTIC, MULTITRACK)
+    const pg = seqBody.querySelector('.pad64, .mt');
+    if (pg && !seqBody.querySelector('.step-edit')) pg.before(stepModeBar(!!seqBody.querySelector('.mt') || isDrumPart(seqTrack)));
+    if (stepEdit === 'ch') { if (seqBody.querySelector('.mt')) drumParts().forEach(q => readChances(q)); else if (isDrumPart(seqTrack)) readChances(seqTrack); }
     paintPlayhead();
   }
 
@@ -4137,19 +4164,163 @@ const MIDIManager = (() => {
       btn.className = 'seq-step' + (s % 4 === 0 ? ' beat-start' : '') + (s % 16 === 0 ? ' bar-start' : '') + (s >= seqLen ? ' off' : '');
       btn.dataset.step = s;
       btn.style.setProperty('--tk-color', tk.color);
-      btn.innerHTML = `<i>${s + 1}</i><span></span><u></u>`;
-      btn.onclick = () => { if (s < seqLen) onTap(s); };
+      btn.innerHTML = `<i>${s + 1}</i><b class="vf"></b><span></span><u></u>`;
+      btn.onclick = () => { if (btn._velDrag) { btn._velDrag = false; return; } if (s < seqLen) onTap(s); };
+      if (isDrumPart(p)) velDrag(btn, p, s); else rollDrag(btn, p, s);   // v9au: drag edits on every pad page
       grid.appendChild(btn);
     }
     return grid;
   }
+  // v9as/v9at: STEP EDIT modes for drum hits - pick a mode, then press a lit pad and drag up/down (or right/left); a plain tap still adds/removes
+  // VELOCITY 70 1p 01, NUDGE (micro timing, 60 = centre) 70 1p 00, RATCHET (retrigger 0-4) 70 1p 03, CHANCE (8 levels) 70 1p 04 - verified on hardware (seqtrak-docs)
+  // GATE and PITCH (note number) have no change command: the step is deleted and re-added, then its other settings are put back
+  const STEP_MODES = [['vel', 'VELOCITY'], ['gate', 'GATE'], ['mt', 'NUDGE'], ['rt', 'RATCHET'], ['ch', 'CHANCE'], ['note', 'PITCH']];
+  let stepEdit = 'vel'; try { stepEdit = localStorage.getItem('fbStepEdit') || 'vel'; } catch (e) {}
+  if (!STEP_MODES.some(m => m[0] === stepEdit)) stepEdit = 'vel';
+  const RT_NAMES = ['OFF', 'x2', 'x3', 'x3T', 'x4'];
+  const STEP_RANGE = { vel: [1, 127, 2], gate: [15, 1920, 4], mt: [0, 119, 2], rt: [0, 4, 22], ch: [0, 7, 16], note: [36, 84, 6] };   // min, max, px per unit (gate: px per 15 ticks = 1/8 step)
+  const stepDef = k => ({ vel: 100, gate: TPS, mt: 60, rt: 0, ch: 0, note: 60 })[k];
+  function stepLabel(k, v) {
+    if (k === 'vel') return String(v);
+    if (k === 'gate') return (Math.round(v / TPS * 100) / 100) + ' st';
+    if (k === 'mt' || k === 'note') return (v - 60 > 0 ? '+' : '') + (v - 60);
+    if (k === 'rt') return RT_NAMES[v] || String(v);
+    if (k === 'ch') return Math.round((8 - v) / 8 * 100) + '%';
+    return String(v);
+  }
+  function stepFrac(k, v) {             // how full the pad looks (1 = full)
+    if (k === 'vel') return v / 127;
+    if (k === 'ch') return (8 - v) / 8;
+    if (k === 'gate') return Math.min(1, v / (4 * TPS));
+    return 1;
+  }
+  // after an add (which resets them on the unit) put retrigger, micro timing and chance back
+  function stepExtras(p, s, st) {
+    if (st.rt) MIDIManager.send(SEQTRAK.STEP.set(p, 0x03, s, st.rt));
+    if (st.mt != null && st.mt !== 60) MIDIManager.send(SEQTRAK.STEP.set(p, 0x00, s, st.mt));
+    if (st.ch) MIDIManager.send(SEQTRAK.STEP.set(p, 0x04, s, st.ch));
+  }
+  function writeStepAttr(p, s, k, v) {
+    const st = steps[p][s]; if (!st) return;
+    const next = { ...st, [k]: v };
+    if (k === 'vel') MIDIManager.send(SEQTRAK.STEP.set(p, 0x01, s, v));
+    else if (k === 'mt') MIDIManager.send(SEQTRAK.STEP.set(p, 0x00, s, v));
+    else if (k === 'rt') MIDIManager.send(SEQTRAK.STEP.set(p, 0x03, s, v));
+    else if (k === 'ch') MIDIManager.send(SEQTRAK.STEP.set(p, 0x04, s, v));
+    else { MIDIManager.send(SEQTRAK.STEP.del(p, s)); MIDIManager.send(SEQTRAK.STEP.add(p, s, next.note, next.vel, next.gate)); stepExtras(p, s, next); }
+    steps[p][s] = next;
+  }
+  async function readChance(p, s) {
+    const d = await askRetry(SEQTRAK.STEP.chanceAddr(p, s), 450, 2);
+    if (d && d.length && steps[p][s]) { steps[p][s].ch = d[0]; paintStep(p, s); }
+  }
+  async function readChances(p) {
+    if (!MIDIManager.isConnected()) return;
+    for (let s = 0; s < Math.min(Math.max(seqLen, trackLen[p] || 0), 128); s++) if (steps[p][s] && steps[p][s].ch == null && stepEdit === 'ch') await readChance(p, s);
+  }
+  function velDrag(btn, p, s) {
+    let d = null;
+    btn.addEventListener('pointerdown', e => {
+      const st = steps[p][s]; if (!st || busy) return;
+      const k = stepEdit, v0 = st[k] == null ? stepDef(k) : st[k];
+      d = { x: e.clientX, y: e.clientY, k, v0, v: v0, moved: false, id: e.pointerId };
+    });
+    btn.addEventListener('pointermove', e => {
+      if (!d || e.pointerId !== d.id) return;
+      const dist = (d.y - e.clientY) + (e.clientX - d.x);
+      if (!d.moved && Math.abs(dist) < 8) return;
+      if (!d.moved) { d.moved = true; try { btn.setPointerCapture(e.pointerId); } catch (x) {} btn.classList.add('veldrag'); }
+      e.preventDefault();
+      const [lo, hi, per] = STEP_RANGE[d.k];
+      const v = d.k === 'gate' ? d.v0 + Math.round(dist / per) * 15 : d.v0 + Math.round(dist / per) * (d.k === 'ch' ? -1 : 1);
+      d.v = Math.max(lo, Math.min(hi, v));
+      paintVel(btn, d.k, d.v, true);
+    });
+    const end = e => {
+      if (!d || e.pointerId !== d.id) return;
+      const dd = d; d = null; btn.classList.remove('veldrag');
+      if (!dd.moved) return;
+      btn._velDrag = true; setTimeout(() => { btn._velDrag = false; }, 400);
+      const st = steps[p][s]; const cur = st ? (st[dd.k] == null ? stepDef(dd.k) : st[dd.k]) : null;
+      if (!st || dd.v === cur) { paintStep(p, s); return; }
+      pushUndo(STEP_MODES.find(m => m[0] === dd.k)[1].toLowerCase() + ' on track ' + (p + 1), [snapTrack(p)]);
+      writeStepAttr(p, s, dd.k, dd.v);
+      if (dd.k === 'vel' || dd.k === 'note') { const n = dd.k === 'note' ? dd.v : 60, v = steps[p][s].vel; MIDIManager.send(new Uint8Array([0x90 | p, n, v])); setTimeout(() => MIDIManager.send(new Uint8Array([0x80 | p, n, 0])), 200); }
+      paintStep(p, s);
+      setTimeout(() => { const keep = steps[p][s] && steps[p][s].ch; readStep(p, s).then(() => { if (steps[p][s] && keep != null && steps[p][s].ch == null) steps[p][s].ch = keep; if (dd.k === 'ch') readChance(p, s); }); }, 250);
+    };
+    btn.addEventListener('pointerup', end); btn.addEventListener('pointercancel', end);
+  }
+  function paintVel(b, k, v, live) {
+    const f = b.querySelector('.vf'); if (!f) return;
+    f.style.height = v == null ? '0' : ((1 - stepFrac(k, v)) * 100) + '%';
+    const sp = b.querySelector('span'); if (!sp) return;
+    sp.textContent = v == null ? '' : (live || v !== stepDef(k)) ? stepLabel(k, v) : '';
+  }
+  const SYNTH_MODES = ['vel', 'gate', 'mt', 'note'];
+  const synthEdit = () => (SYNTH_MODES.includes(stepEdit) ? stepEdit : 'vel');
+  function stepModeBar(drum) {
+    const w = document.createElement('div'); w.className = 'step-edit';
+    const l = document.createElement('span'); l.className = 'pr-lbl'; l.textContent = 'DRAG EDITS'; w.appendChild(l);
+    const modes = drum ? STEP_MODES : STEP_MODES.filter(m => SYNTH_MODES.includes(m[0]));
+    const cur = drum ? stepEdit : synthEdit();
+    w.appendChild(Knob.segment(modes.map(m => m[1]), modes.findIndex(m => m[0] === cur), i => {
+      stepEdit = modes[i][0]; try { localStorage.setItem('fbStepEdit', stepEdit); } catch (e) {}
+      renderSeq();
+    }));
+    return w;
+  }
+  // v9au: the same drag on SYNTH / DX / SAMPLER pads (MONO, POLY, CHORD, STOCHASTIC). A pad's notes move together:
+  // VELOCITY and GATE shift every note on the pad by the same amount, NUDGE moves them early/late (up to half a step), PITCH transposes them.
+  function rollDrag(btn, p, s) {
+    let d = null;
+    btn.addEventListener('pointerdown', e => {
+      const here = stepContents(p, s); if (!here || !here.length || busy || rollEvents[p] === null) return;
+      const k = synthEdit(), e0 = here[0];
+      const v0 = k === 'mt' ? e0.time - (s * TPS + rollOff(p)) + 60 : e0[k];
+      d = { x: e.clientX, y: e.clientY, k, v0, v: v0, moved: false, id: e.pointerId, here };
+      btn.classList.add('has-roll');
+    });
+    btn.addEventListener('pointermove', e => {
+      if (!d || e.pointerId !== d.id) return;
+      const dist = (d.y - e.clientY) + (e.clientX - d.x);
+      if (!d.moved && Math.abs(dist) < 8) return;
+      if (!d.moved) { d.moved = true; try { btn.setPointerCapture(e.pointerId); } catch (x) {} btn.classList.add('veldrag'); }
+      e.preventDefault();
+      const [lo, hi, per] = d.k === 'note' ? [0, 127, 6] : d.k === 'mt' ? [1, 119, 2] : STEP_RANGE[d.k];
+      const v = d.k === 'gate' ? d.v0 + Math.round(dist / per) * 15 : d.v0 + Math.round(dist / per);
+      d.v = Math.max(lo, Math.min(hi, v));
+      const sp = btn.querySelector('span');
+      if (sp) sp.textContent = d.k === 'note' ? (d.here.length > 1 ? ((d.v - d.v0 > 0 ? '+' : '') + (d.v - d.v0)) : noteName(d.v)) : stepLabel(d.k, d.v);
+      const f = btn.querySelector('.vf'); if (f) f.style.height = ((1 - stepFrac(d.k, d.v)) * 100) + '%';
+    });
+    const end = e => {
+      if (!d || e.pointerId !== d.id) return;
+      const dd = d; d = null; btn.classList.remove('veldrag');
+      if (!dd.moved) return;
+      btn._velDrag = true; setTimeout(() => { btn._velDrag = false; }, 400);
+      const dv = dd.v - dd.v0;
+      if (!dv) { paintStep(p, s); return; }
+      const total = seqLen * TPS, cl = (x, a, b) => Math.max(a, Math.min(b, x));
+      const out = dd.here.map(e => ({
+        time: dd.k === 'mt' ? cl(e.time + dv, 0, total - 1) : e.time,
+        note: dd.k === 'note' ? cl(e.note + dv, 0, 127) : e.note,
+        vel: dd.k === 'vel' ? cl(e.vel + dv, 1, 127) : e.vel,
+        gate: dd.k === 'gate' ? cl(e.gate + dv, 15, 16383) : e.gate,
+      }));
+      if (dd.k === 'vel' || dd.k === 'note') { out.forEach(n => MIDIManager.send(new Uint8Array([0x90 | p, n.note, n.vel]))); setTimeout(() => out.forEach(n => MIDIManager.send(new Uint8Array([0x80 | p, n.note, 0]))), 250); }
+      rollEdit(p, dd.here, out);
+    };
+    btn.addEventListener('pointerup', end); btn.addEventListener('pointercancel', end);
+  }
+
   function paintAllSteps() { for (let s = 0; s < Math.min(seqLen, 128); s++) paintStep(seqTrack, s); }
   function renderStep() {
     const p = seqTrack, drum = isDrumPart(p);
     seqBody.appendChild(makePads(toggleStep));
     seqBody.appendChild(padRow());
     paintAllSteps();
-    seqMsg.textContent = drum ? 'Tap a pad to add or remove a hit. Bottom row: tap a drum to hear it and switch to it.'
+    seqMsg.textContent = drum ? 'Tap a pad to add or remove a hit. Pick what DRAG EDITS, then press a lit pad and drag up/down (VELOCITY, GATE length, NUDGE early/late, RATCHET x2-x4, CHANCE, PITCH). Bottom row: tap a drum to hear it and switch to it.'
       : seqMode === 'poly' ? 'POLY: pick notes on the bottom row and stack them on a pad. Tap a pad again with the same note to take that note off.'
       : 'MONO: pick a note on the bottom row, then tap pads - one note per pad. Tap it again to clear.';
   }
@@ -4177,12 +4348,12 @@ const MIDIManager = (() => {
     if (isDrumPart(p)) return steps[p][s];
     const ev = rollEvents[p];
     if (!ev) return null;
-    const here = ev.filter(e => Math.floor(e.time / TPS) === s);
+    const here = ev.filter(e => Math.floor((e.time - rollOff(p) + TPS / 2) / TPS) === s);
     return here.length ? here : false;
   }
   function paintStep(p, s) {
     const mc = seqBody.querySelector(`.mt-cell[data-track="${p}"][data-step="${s}"]`);
-    if (mc) { const v = steps[p][s]; mc.classList.toggle('on', !!v); mc.classList.toggle('unknown', v === null); }
+    if (mc) { const v = steps[p][s]; mc.classList.toggle('on', !!v); mc.classList.toggle('unknown', v === null); paintVel(mc, stepEdit, v ? (v[stepEdit] == null ? (stepEdit === 'ch' ? null : stepDef(stepEdit)) : v[stepEdit]) : null, false); }
     if (p !== seqTrack) return;
     const b = seqBody.querySelector(`.pad64 .seq-step[data-step="${s}"]`);
     if (!b) return;
@@ -4191,6 +4362,8 @@ const MIDIManager = (() => {
     let txt = '';
     if (!isDrumPart(p) && st) txt = st.length > 2 ? chordName(st.map(e => e.note)) : st.map(e => noteName(e.note)).join(' ');
     b.querySelector('span').textContent = txt;
+    if (!isDrumPart(p)) { b.classList.toggle('has-roll', !!(st && st.length)); const f = b.querySelector('.vf'); if (f) f.style.height = st && synthEdit() === 'vel' ? ((1 - Math.max(...st.map(e => e.vel)) / 127) * 100) + '%' : '0'; }
+    if (isDrumPart(p)) paintVel(b, stepEdit, st ? (st[stepEdit] == null ? (stepEdit === 'ch' ? null : stepDef(stepEdit)) : st[stepEdit]) : null, false);
   }
   function toggleDrum(p, s) {
     pushUndo('step on track ' + (p + 1), [snapTrack(p)]);
@@ -4394,8 +4567,9 @@ const MIDIManager = (() => {
         const c = document.createElement('button');
         c.className = 'mt-cell' + (s % 4 === 0 ? ' beat' : '') + (v ? ' on' : '') + (v === null ? ' unknown' : '') + (s >= trackLen[p] ? ' off' : '');
         c.dataset.track = p; c.dataset.step = s;
-        c.innerHTML = '<u></u>';
-        c.onclick = () => { if (s < trackLen[p]) toggleDrum(p, s); };
+        c.innerHTML = '<b class="vf"></b><span></span><u></u>';
+        c.onclick = () => { if (c._velDrag) { c._velDrag = false; return; } if (s < trackLen[p]) toggleDrum(p, s); };
+        velDrag(c, p, s);
         r.appendChild(c);
       }
       g.appendChild(r);
@@ -5795,7 +5969,7 @@ const MIDIManager = (() => {
       }
       else if (pc.addr[0] === 0x70 && (pc.addr[1] & 0xF0) === 0x40) {
         const p = pc.addr[1] & 0x0F, st = pc.addr[2], d = pc.data;
-        if (p < 11 && st < 128 && !scanning) { steps[p][st] = d.length >= 6 ? { note: d[0], vel: d[1], gate: (d[4] << 7) | d[5] } : false; paintStep(p, st); if (d.length >= 6) markHas(p, true); }
+        if (p < 11 && st < 128 && !scanning) { steps[p][st] = stepOf(d); paintStep(p, st); if (d.length >= 6) markHas(p, true); }
       }
       if (pc.key === 'sx:011020' && pc.data.length) {                       // SequencerStatus: 1 playing / 0 stopped
         const on = !!pc.data[0];
@@ -6075,7 +6249,7 @@ const MIDIManager = (() => {
   foot.textContent = 'Changes go to the unit as you make them and stay there. Greyed rows have not been read from the unit yet. USB / Bluetooth on-off, USB role and Wi-Fi are left out so this app cannot cut itself off.';
   page.appendChild(foot);
   const credit = document.createElement('p'); credit.className = 'fb-credit';
-  credit.innerHTML = '<span class="fb-ver">v9ar</span> \u00b7 Made by <b class="c-fb">Fullban</b> \u00b7 built with <b class="c-cl">Claude</b>';
+  credit.innerHTML = '<span class="fb-ver">v9au</span> \u00b7 Made by <b class="c-fb">Fullban</b> \u00b7 built with <b class="c-cl">Claude</b>';
   page.appendChild(credit);
 
   // ---- read: paced Parameter Requests ----

@@ -278,6 +278,9 @@ const SEQTRAK = (() => {
     add: (p, step, note, vel, gate) => buildParamData([0x70, 0x00 | p, 0x00], [step, note & 0x7F, vel & 0x7F, (gate >> 7) & 0x7F, gate & 0x7F]),
     del: (p, step) => buildParamData([0x70, 0x20 | p, 0x00], [step]),
     readAddr: (p, step) => [0x70, 0x40 | p, step],
+    // v9at: change one attribute of a lit step (70 1p aa: 00 micro timing, 01 velocity, 03 retrigger, 04 chance) - verified on hardware (seqtrak-docs)
+    set: (p, attr, step, v) => buildParamData([0x70, 0x10 | p, attr], [step, v & 0x7F]),
+    chanceAddr: (p, step) => [0x70, 0x60 | p, step],
   };
   // ---- Piano rolls (04-sequencer-editing) ----
   // Synth block 72-75 for parts 7-10, numbered locally (t = part - 7), verified on hardware.

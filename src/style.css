@@ -1235,3 +1235,19 @@ button { touch-action: manipulation; }
 
 /* v9s: MIDI log */
 .set-log { max-height: 320px; overflow: auto; background: #070b10; border: 1px solid #1e2834; border-radius: 6px; padding: 8px 10px; font: 11px/1.45 ui-monospace, Consolas, monospace; color: #9fe0b0; white-space: pre; margin: 6px 0 0; min-height: 40px; }
+
+/* v9as: drum hit velocity - darker top = softer hit; drag a lit pad up/down */
+.seq-step .vf { position: absolute; left: 0; right: 0; top: 0; height: 0; background: rgba(0,0,0,.55); pointer-events: none; border-radius: inherit; }
+.pad64 .seq-step.on { touch-action: none; }
+.seq-step i { z-index: 1; }
+.seq-step span { position: relative; z-index: 1; }
+.seq-step.veldrag { outline: 2px solid #fff; z-index: 3; }
+.seq-step.veldrag span { color: #fff; text-shadow: 0 0 4px #000; font-size: 14px; }
+.step-edit { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; flex-wrap: wrap; }
+.mt-cell { overflow: hidden; }
+.mt-cell .vf { position: absolute; left: 0; right: 0; top: 0; height: 0; background: rgba(0,0,0,.55); pointer-events: none; }
+.mt-cell span { position: relative; z-index: 1; font-size: 9px; font-weight: 900; color: #001; }
+.mt-cell.on { touch-action: none; }
+.mt-cell.veldrag { outline: 2px solid #fff; z-index: 3; }
+.mt-cell.veldrag span { color: #fff; text-shadow: 0 0 4px #000; font-size: 12px; }
+.pad64 .seq-step.has-roll { touch-action: none; }
