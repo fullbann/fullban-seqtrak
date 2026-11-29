@@ -4918,7 +4918,7 @@ const MIDIManager = (() => {
         c.className = 'lr-clip' + (patSel[p] === n ? ' on' : '') + (clipHas[p][n] === true ? ' has' : clipHas[p][n] === false ? ' empty' : '');
         c.dataset.track = p; c.dataset.pat = n; c.style.setProperty('--kc', tk.color);
         c.innerHTML = `<span>${n + 1}</span>`;
-        c.onclick = () => { if (c._held) { c._held = false; return; } launchClip(p, n); if (dblTap(c)) { if (clipHas[p][n] !== true) { madeClips.add(p + ':' + n); saveMade(); clipHas[p][n] = true; paintHas(); } playIfStopped(); } };
+        c.onclick = () => { if (c._held) { c._held = false; return; } launchClip(p, n); if (dblTap(c)) { if (clipHas[p][n] !== true) { madeClips.add(p + ':' + n); saveMade(); clipHas[p][n] = true; paintHas(); } else playIfStopped(); } };   // v9al: double-tap on an empty clip only creates it
         holdMenu(c, p, n);
         r.appendChild(c);
       });
@@ -5921,7 +5921,7 @@ const MIDIManager = (() => {
   foot.textContent = 'Changes go to the unit as you make them and stay there. Greyed rows have not been read from the unit yet. USB / Bluetooth on-off, USB role and Wi-Fi are left out so this app cannot cut itself off.';
   page.appendChild(foot);
   const credit = document.createElement('p'); credit.className = 'fb-credit';
-  credit.innerHTML = '<span class="fb-ver">v9ak</span> \u00b7 Made by <b class="c-fb">Fullban</b> \u00b7 built with <b class="c-cl">Claude</b>';
+  credit.innerHTML = '<span class="fb-ver">v9al</span> \u00b7 Made by <b class="c-fb">Fullban</b> \u00b7 built with <b class="c-cl">Claude</b>';
   page.appendChild(credit);
 
   // ---- read: paced Parameter Requests ----
