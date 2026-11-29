@@ -5576,6 +5576,16 @@ const MIDIManager = (() => {
         if (p < 11 && n !== curSound[p]) onSoundChanged(p);
       }
       else if (pc.addr[0] === 0x01 && pc.addr[1] === 0x33 && pc.addr[2] === 0x01) setTimeout(() => readTypes(true), 300);   // a drum track was re-typed
+      else if (pc.addr[0] === 0x30 && (pc.addr[1] & 0xF0) === 0x50 && pc.addr[2] === 0x0F && pc.data.length && !scanning) {   // v9ad: clip / pattern picked on the unit
+        const p = pc.addr[1] & 0x0F, n = pc.data[0];
+        if (p < 11 && n < 6 && n !== patSel[p]) {
+          patSel[p] = n; steps[p].fill(null); rollEvents[p] = null; paintClips(p);
+          if (p === seqTrack) {
+            document.querySelectorAll('.pattern-btn').forEach(b => b.classList.toggle('active', +b.dataset.pattern === n));
+            if (launchVisible()) loadTrack();
+          } else if (seqMode === 'multi' && launchVisible()) renderSeq();
+        }
+      }
       else if (pc.addr[0] === 0x70 && (pc.addr[1] & 0xF0) === 0x40) {
         const p = pc.addr[1] & 0x0F, st = pc.addr[2], d = pc.data;
         if (p < 11 && st < 128 && !scanning) { steps[p][st] = d.length >= 6 ? { note: d[0], vel: d[1], gate: (d[4] << 7) | d[5] } : false; paintStep(p, st); }
@@ -5854,7 +5864,7 @@ const MIDIManager = (() => {
   foot.textContent = 'Changes go to the unit as you make them and stay there. Greyed rows have not been read from the unit yet. USB / Bluetooth on-off, USB role and Wi-Fi are left out so this app cannot cut itself off.';
   page.appendChild(foot);
   const credit = document.createElement('p'); credit.className = 'fb-credit';
-  credit.innerHTML = '<span class="fb-ver">v9ac</span> \u00b7 Made by <b class="c-fb">Fullban</b> \u00b7 built with <b class="c-cl">Claude</b>';
+  credit.innerHTML = '<span class="fb-ver">v9ad</span> \u00b7 Made by <b class="c-fb">Fullban</b> \u00b7 built with <b class="c-cl">Claude</b>';
   page.appendChild(credit);
 
   // ---- read: paced Parameter Requests ----
