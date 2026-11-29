@@ -1,14 +1,43 @@
 # Fullban SEQ-TRAK
 
-A controller app for the Yamaha SEQTRAK: mixer, sound, DX (FM) editor, FX, sequencer and M-One pages.
+A free web app that replaces Yamaha's SEQTRAK app: mixer, sounds, DX (FM) editor, FX, step sequencer, piano roll, clip launcher and an M-One page. Works on a tablet, phone or PC.
 
-**Open:** https://fullbann.github.io/fullban-seqtrak/ in Chrome (Android or PC), then *Install app*. It works offline once it has loaded.
+**Open it:** https://fullbann.github.io/fullban-seqtrak/
+
+## What you need
+- **Chrome** on Android or PC (or Edge on PC). Bluetooth won't work in Safari or on iPhone/iPad - USB-MIDI on a PC still does.
+- The https link above. Use *Install app* (or *Add to Home screen*) and it runs like a normal app and works offline once loaded.
 
 ## Connect
-- **Bluetooth (Android):** on the SEQTRAK hold **ALL** and press **SWING** (meter lights white, waits 30 s), then tap **MIDI → Connect Bluetooth**. Don't pair the SEQTRAK in Android's Bluetooth settings.
-- **USB:** plug the SEQTRAK into the tablet/PC, then **MIDI → Scan USB**.
+- **Bluetooth:** on the SEQTRAK hold **ALL** and press **SWING** (the meter lights white for 30 seconds), then in the app tap **MIDI → Connect Bluetooth**. Do **not** pair the SEQTRAK in your system Bluetooth settings first.
+- **USB:** plug the SEQTRAK in, then **MIDI → Scan USB**.
 
-Parameter addresses come from the community SEQTRAK protocol docs ([jaeggerr/seqtrak-docs](https://github.com/jaeggerr/seqtrak-docs)).
+### The "turn on Bluetooth data?" popup
+The SEQTRAK has a setting (Bluetooth SysEx) that decides whether it sends anything back over Bluetooth. If it is off, the app can talk to the unit but sees no track names, pads or follow-along. The app notices and asks to switch it on - say **Yes**. It only needs doing once per unit.
 
-## Build
-`src/` holds the sources; `python src/build.py index.html` bundles them into the single `index.html` served here.
+## What it does
+- Mixer, sound editing, DX editor, FX and M-One pages that follow the unit.
+- Clip launcher: tap a clip to launch it (picks that track too), double-tap a filled clip to launch and play, double-tap an empty clip to create it. Press-and-hold a clip for Piano roll / Step / Copy / Paste / New / Retro / Delete. **STOP ALL** and scene buttons under the grid.
+- Piano roll with touch: draw, select (drag a box), drag the highlight to move, copy/paste, pinch to zoom, two fingers to pan.
+- **Retrospective record** (Settings, off by default): keeps the last 8 bars you play on the unit; *Retro* in a clip's menu writes them into that clip and sets its length to the bars played.
+- Supports your MIDI controller - plug it in and use it the way you normally would.
+
+## Updating
+The page updates itself. If something looks old, refresh twice. The version is shown in the credit line at the bottom of Settings (e.g. `v9ao`) - please quote it when reporting a problem.
+
+## Known quirks (beta)
+- Retrospective record, STOP ALL and the controller support are new and lightly tested.
+- The unit only lets a clip's notes be read while that clip is selected, so "which clips have notes" is found by SCAN CLIPS (stopped only); the app remembers the result.
+- Clips you make with *New* are remembered on that device only. **CLEAR MADE** forgets them.
+- The SEQTRAK sometimes drops a request; the app retries, but if a page looks empty, press the page's refresh or reconnect.
+
+## Problems / feedback
+Open an [Issue](https://github.com/fullbann/fullban-seqtrak/issues) and include: the app version, which unit/firmware, Bluetooth or USB, and what you pressed. **Settings → MIDI log** (turn on, repeat the problem, screenshot) helps a lot.
+
+## Credits
+Parameter addresses come from the community protocol docs: [jaeggerr/seqtrak-docs](https://github.com/jaeggerr/seqtrak-docs).
+
+Made by **Fullban** · built with **Claude**. Not affiliated with Yamaha; SEQTRAK is a Yamaha trademark.
+
+## Build (for tinkerers)
+The file served here is the single bundled `index.html`. `src/` holds an older split-out copy and may be behind it.
