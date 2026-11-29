@@ -1110,6 +1110,9 @@ button { touch-action: manipulation; }
 .sto-ctl { align-items: center; }
 .sto-roll { background: linear-gradient(180deg, #ffb020, #d07a00); border: 1px solid #ffd27a; color: #111; font-weight: 900; letter-spacing: 1.5px; font-size: 12px; padding: 10px 18px; border-radius: 7px; cursor: pointer; }
 .pr-grid { position: relative; }
+.pr-band, .pr-box { position: absolute; border: 1px dashed #fff; background: rgba(61,165,255,.22); pointer-events: none; z-index: 4; }
+.pr-ghost { position: absolute; border: 1px dashed #fff; border-radius: 3px; background: rgba(255,255,255,.28); pointer-events: none; z-index: 4; }
+.pr-grid.pending { cursor: copy; }
 .pr-playline { position: absolute; top: 0; bottom: 0; width: 2px; background: #fff; box-shadow: 0 0 8px 1px #fff; pointer-events: none; z-index: 3; }
 .lib-cats { flex-shrink: 0; }
 /* M-One banner: clean drawing instead of the cut-out photo */
@@ -4509,13 +4512,16 @@ const MIDIManager = (() => {
   }, true);
 
   // ======================= PIANO ROLL (MPC style) =======================
-  const pr = { tool: 'draw', grid: 120, len: 120, lowest: 48, rows: 36, snap: true, sel: new Set(), vel: 100 };
+  const pr = { tool: 'draw', grid: 120, len: 120, lowest: 48, rows: 36, snap: true, sel: new Set(), vel: 100, clip: null, pending: null, selBox: null };
+  window.addEventListener('keydown', e => { if (e.key === 'Escape' && pr.pending) { pr.pending = null; renderSeq(); } });
+  const PR_HINT = 'LEFT-click adds a note (drag moves it). RIGHT-click deletes a note. MIDDLE-drag highlights notes; right-click the highlight for DELETE / COPY / PASTE / MOVE. TOUCH: a long-press does what right/middle-click does (on a note = delete; on empty then drag = highlight; on the highlight = menu).';
   function inScale(n) { const sc = SCALES[cs.scale] || SCALES.Major; return sc.includes(((n - cs.key) % 12 + 12) % 12); }
   function snapPitch(n) { if (!pr.snap) return n; for (let d = 0; d < 12; d++) { if (inScale(n - d)) return n - d; if (inScale(n + d)) return n + d; } return n; }
   function renderRoll() {
     const p = seqTrack, tk = SEQTRAK.TRACKS[p];
     if (!usesRoll(p)) { seqMsg.textContent = 'The piano roll works on SYNTH-type tracks (SYNTH 1/2, DX, SAMPLER, or a drum track re-typed to SYNTH). Use STEP for drum tracks.'; return; }
-    seqMsg.textContent = { draw: 'DRAW: tap to add a note, drag a note to move it, drag its right edge to change its length.', select: 'SELECT: tap notes to select, then transpose, quantize, set velocity or delete.', erase: 'ERASE: tap a note to delete it.' }[pr.tool];
+    seqMsg.textContent = { draw: 'DRAW: ' + PR_HINT + ' Drag a note\'s right edge to change its length.', select: 'SELECT: tap notes to select, then transpose, quantize, set velocity or delete.', erase: 'ERASE: tap a note to delete it.' }[pr.tool];
+    if (pr.pending) seqMsg.textContent = (pr.pending.mode === 'move' ? 'MOVE' : 'PASTE') + ': left-click where it should go. Right-click or Esc cancels.';
     const evs = rollEvents[p] || [];
     const total = seqLen * TPS;
     const wrap = document.createElement('div'); wrap.className = 'pr';
@@ -4568,11 +4574,145 @@ const MIDIManager = (() => {
       d.dataset.idx = e.idx;
       grid.appendChild(d);
     });
+    if (pr.pending) grid.classList.add('pending');
+    if (pr.sel.size && pr.selBox && pr.selBox.low === pr.lowest) {
+      const bx = document.createElement('div'); bx.className = 'pr-box';
+      Object.assign(bx.style, { left: pr.selBox.l * 100 + '%', top: pr.selBox.t * 100 + '%', width: (pr.selBox.r - pr.selBox.l) * 100 + '%', height: (pr.selBox.b - pr.selBox.t) * 100 + '%' });
+      grid.appendChild(bx);
+    }
     // pointer handling on the grid
     const posOf = ev => { const r = grid.getBoundingClientRect(); return { x: (ev.clientX - r.left) / r.width, y: (ev.clientY - r.top) / r.height, r }; };
-    let drag = null;
+    // ---- v9y mouse gestures: LEFT add/move, RIGHT delete (menu on a highlight), MIDDLE-drag highlight ----
+    const cellAt = ev => { const { x, y } = posOf(ev); return { t: Math.floor(x * total / pr.grid) * pr.grid + rollOff(p), n: Math.min(127, Math.max(0, top - Math.floor(y * H))), x, y }; };
+    const dstart = e => (e.time - rollOff(p) < 0 ? e.time : e.time - rollOff(p));
+    const mkClip = list => { if (!list.length) return null; const a = list.reduce((m, e) => (e.time < m.time || (e.time === m.time && e.note < m.note)) ? e : m);
+      return { notes: list.map(e => ({ dt: e.time - a.time, dn: e.note - a.note, vel: e.vel, gate: e.gate })) }; };
+    const notesAt = (c, clip) => clip.notes.map(k => ({ time: c.t + k.dt, note: Math.min(127, Math.max(0, c.n + k.dn)), vel: k.vel, gate: k.gate })).filter(k => k.time >= 0 && k.time < total);
+    const ghosts = [];
+    const clearGhost = () => ghosts.splice(0).forEach(g => g.remove());
+    grid.addEventListener('pointermove', ev => {
+      if (!pr.pending || ev.pointerType !== 'mouse') return;
+      clearGhost();
+      notesAt(cellAt(ev), pr.pending.clip).forEach(k => {
+        if (k.note < pr.lowest || k.note > top) return;
+        const g = document.createElement('div'); g.className = 'pr-ghost';
+        g.style.left = pct(k.time - rollOff(p) < 0 ? k.time : k.time - rollOff(p)); g.style.width = `calc(${pct(Math.min(k.gate, total - k.time))} - 2px)`;
+        g.style.top = ((top - k.note) / H * 100) + '%'; g.style.height = (100 / H) + '%';
+        grid.appendChild(g); ghosts.push(g);
+      });
+    });
+    grid.addEventListener('pointerleave', clearGhost);
+    grid.addEventListener('mousedown', ev => { if (ev.button === 1) ev.preventDefault(); });
+    const startPending = (mode, clip, src) => { pr.pending = { mode, clip, src }; renderSeq(); };
+    let band = null;
+    grid.addEventListener('pointermove', ev => {
+      if (!band) return;
+      const { x, y } = posOf(ev), l = Math.min(band.x0, x), r = Math.max(band.x0, x), t = Math.min(band.y0, y), b = Math.max(band.y0, y);
+      Object.assign(band.el.style, { left: l * 100 + '%', top: t * 100 + '%', width: (r - l) * 100 + '%', height: (b - t) * 100 + '%' });
+      band.box = { l, r, t, b };
+    });
+    grid.addEventListener('pointerup', ev => {
+      if (!band) return;
+      const bd = band; band = null; bd.el.remove();
+      pr.sel.clear(); pr.selBox = null;
+      if (bd.box && (bd.box.r - bd.box.l > 0.004 || bd.box.b - bd.box.t > 0.004)) {
+        const { l, r, t, b } = bd.box;
+        evs.forEach(e => { if (e.note < pr.lowest || e.note > top) return;
+          const s0 = dstart(e) / total, s1 = (dstart(e) + e.gate) / total, y0 = (top - e.note) / H, y1 = y0 + 1 / H;
+          if (s0 < r && s1 > l && y0 < b && y1 > t) pr.sel.add(e.idx); });
+        if (pr.sel.size) pr.selBox = { l, r, t, b, low: pr.lowest };
+      } else if (bd.touch && pr.clip) openRollMenu({ clientX: bd.cx, clientY: bd.cy }, false);
+      renderSeq();
+    });
+    const closeRollMenu = () => { const m = document.getElementById('roll-menu'); if (m) m.remove(); };
+    function openRollMenu(ev, hasSel) {
+      closeRollMenu();
+      const m = document.createElement('div'); m.className = 'clip-menu'; m.id = 'roll-menu';
+      const nSel = pr.sel.size;
+      m.innerHTML = `<div class="cm-t">${hasSel ? nSel + ' NOTE' + (nSel === 1 ? '' : 'S') : 'NOTES'}</div>` +
+        (hasSel ? '<button data-a="del" class="cm-del">\u2715 DELETE</button><button data-a="copy">\u29c9 COPY</button>' : '') +
+        `<button data-a="paste"${pr.clip ? '' : ' disabled'}>\u2398 PASTE${pr.clip ? ` <small>${pr.clip.notes.length} note${pr.clip.notes.length === 1 ? '' : 's'}</small>` : ''}</button>` +
+        (hasSel ? '<button data-a="move">\u2725 MOVE</button>' : '');
+      document.body.appendChild(m);
+      m.style.left = Math.max(6, Math.min(innerWidth - m.offsetWidth - 6, ev.clientX)) + 'px';
+      m.style.top = Math.max(6, Math.min(innerHeight - m.offsetHeight - 6, ev.clientY)) + 'px';
+      m.querySelectorAll('button').forEach(b => b.onclick = () => {
+        const a = b.dataset.a, s = selEvs(); closeRollMenu();
+        if (a === 'del') { pr.sel.clear(); pr.selBox = null; if (s.length) rollEdit(p, s, []); }
+        else if (a === 'copy') { pr.clip = mkClip(s); seqMsg.textContent = 'Copied ' + s.length + ' note' + (s.length === 1 ? '' : 's') + '. Right-click the roll and choose PASTE, then left-click where it goes.'; }
+        else if (a === 'paste' && pr.clip) startPending('paste', pr.clip, null);
+        else if (a === 'move' && s.length) startPending('move', mkClip(s), s);
+      });
+      setTimeout(() => document.addEventListener('pointerdown', function h(e2) { if (!e2.target.closest('#roll-menu')) { closeRollMenu(); } document.removeEventListener('pointerdown', h, true); }, true), 0);
+    }
+    grid.addEventListener('contextmenu', ev => {
+      ev.preventDefault();
+      if (busy) return;
+      if (pr.pending) { pr.pending = null; renderSeq(); return; }
+      const noteEl = ev.target.closest('.pr-note');
+      const e = noteEl ? evs.find(z => z.idx === +noteEl.dataset.idx) : null;
+      const { x, y } = posOf(ev), bx = pr.selBox && pr.selBox.low === pr.lowest ? pr.selBox : null;
+      const inBox = bx && x >= bx.l && x <= bx.r && y >= bx.t && y <= bx.b;
+      if (pr.sel.size && ((e && pr.sel.has(e.idx)) || inBox)) { openRollMenu(ev, true); return; }
+      if (e) { rollEdit(p, [e], []); return; }
+      if (pr.clip) openRollMenu(ev, false);
+    });
+    // ---- v9z touch / pen: tap = normal action, LONG-PRESS (480 ms) = what right-click / middle-drag does ----
+    let lp = null, drag = null;
+    function fireLong(l) {
+      l.fired = true; try { if (navigator.vibrate) navigator.vibrate(25); } catch (e) {}
+      if (pr.pending) { drag = null; pr.pending = null; renderSeq(); return; }
+      const pt = posOf({ clientX: l.x, clientY: l.y }), bx = pr.selBox && pr.selBox.low === pr.lowest ? pr.selBox : null;
+      const inBox = !!(bx && pt.x >= bx.l && pt.x <= bx.r && pt.y >= bx.t && pt.y <= bx.b), at = { clientX: l.x, clientY: l.y };
+      if (l.noteEl) {
+        const e = evs.find(z => z.idx === +l.noteEl.dataset.idx); drag = null; l.noteEl.style.transform = '';
+        if (pr.sel.size && ((e && pr.sel.has(e.idx)) || inBox)) openRollMenu(at, true);
+        else if (e) rollEdit(p, [e], []);
+        return;
+      }
+      if (pr.sel.size && inBox) { openRollMenu(at, true); return; }
+      band = { x0: pt.x, y0: pt.y, el: document.createElement('div'), touch: true, cx: l.x, cy: l.y };   // empty spot: drag now to highlight
+      band.el.className = 'pr-band'; grid.appendChild(band.el);
+    }
+    grid.addEventListener('pointermove', ev => {
+      if (lp && !lp.fired && Math.hypot(ev.clientX - lp.x, ev.clientY - lp.y) > 10) { lp.moved = true; clearTimeout(lp.timer); }
+    });
+    grid.addEventListener('pointerup', ev => {
+      if (!lp) return;
+      const l = lp; lp = null; clearTimeout(l.timer);
+      if (l.fired || l.moved) return;
+      if (l.kind === 'place' && pr.pending) {
+        const add = notesAt(l.c, pr.pending.clip); if (!add.length) return;
+        const pd = pr.pending;
+        if (pd.mode === 'move') { pr.pending = null; pr.sel.clear(); pr.selBox = null; rollEdit(p, pd.src, add); } else rollEdit(p, [], add);
+      } else if (l.kind === 'empty' && pr.tool === 'draw') {
+        const n = snapPitch(l.c.n); previewNotes([n], p, 200);
+        rollEdit(p, [], [{ time: Math.min(l.c.t, total - 1), note: n, vel: pr.vel, gate: pr.len - 10 }]);
+      }
+    });
+    grid.addEventListener('pointercancel', () => { if (lp) { clearTimeout(lp.timer); lp = null; } });
     grid.addEventListener('pointerdown', ev => {
       if (busy) return;
+      if (ev.pointerType !== 'mouse') {
+        const noteEl0 = ev.target.closest('.pr-note');
+        lp = { x: ev.clientX, y: ev.clientY, c: cellAt(ev), noteEl: noteEl0, fired: false, moved: false, kind: pr.pending ? 'place' : (noteEl0 ? 'note' : 'empty') };
+        try { grid.setPointerCapture(ev.pointerId); } catch (e) {}
+        if (pr.tool === 'draw' || pr.pending) lp.timer = setTimeout(() => fireLong(lp), 480);
+        if (pr.pending) return;
+      }
+      if (ev.pointerType === 'mouse' && ev.button === 2) return;                       // right button: handled by contextmenu
+      if (ev.pointerType === 'mouse' && ev.button === 1) {                             // middle button: start a highlight box
+        ev.preventDefault(); closeRollMenu();
+        const { x, y } = posOf(ev); band = { x0: x, y0: y, el: document.createElement('div') }; band.el.className = 'pr-band';
+        grid.appendChild(band.el); grid.setPointerCapture(ev.pointerId); return;
+      }
+      if (pr.pending && ev.pointerType === 'mouse') {                                  // MOVE / PASTE waiting for a left-click
+        const add = notesAt(cellAt(ev), pr.pending.clip); if (!add.length) return;
+        const pd = pr.pending;
+        if (pd.mode === 'move') { pr.pending = null; pr.sel.clear(); pr.selBox = null; rollEdit(p, pd.src, add); }
+        else rollEdit(p, [], add);
+        return;
+      }
       const noteEl = ev.target.closest('.pr-note');
       const { x, y } = posOf(ev);
       if (noteEl) {
@@ -4586,6 +4726,7 @@ const MIDIManager = (() => {
         return;
       }
       if (pr.tool !== 'draw') { pr.sel.clear(); renderSeq(); return; }
+      if (lp) return;                                                                  // touch: the tap draws on release
       const t = Math.floor(x * total / pr.grid) * pr.grid + rollOff(p);
       const n = snapPitch(top - Math.floor(y * H));
       previewNotes([n], p, 200);
@@ -5668,7 +5809,7 @@ const MIDIManager = (() => {
   foot.textContent = 'Changes go to the unit as you make them and stay there. Greyed rows have not been read from the unit yet. USB / Bluetooth on-off, USB role and Wi-Fi are left out so this app cannot cut itself off.';
   page.appendChild(foot);
   const credit = document.createElement('p'); credit.className = 'fb-credit';
-  credit.innerHTML = '<span class="fb-ver">v9x</span> \u00b7 Made by <b class="c-fb">Fullban</b> \u00b7 built with <b class="c-cl">Claude</b>';
+  credit.innerHTML = '<span class="fb-ver">v9z</span> \u00b7 Made by <b class="c-fb">Fullban</b> \u00b7 built with <b class="c-cl">Claude</b>';
   page.appendChild(credit);
 
   // ---- read: paced Parameter Requests ----
