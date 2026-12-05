@@ -2252,9 +2252,10 @@
     MIDIManager.send(SEQTRAK.buildParamData([0x30, 0x40, 0x7C], [(raw >> 7) & 0x7F, raw & 0x7F]));
     return v;
   }
-  const swingIn = document.getElementById('seq-swing-input');
-  swingIn.addEventListener('change', e => { e.target.value = sendSwing(parseInt(e.target.value)); });
-  swingIn.addEventListener('dblclick', e => { e.target.value = sendSwing(0); });
+  // v9ay: as a knob (bipolar, centre 0); the knob holds the raw 70..186 value
+  const swingKnob = Knob.create({ min: 70, max: 186, def: 128, bipolar: true, centre: 128, size: 'sm', label: 'SWING', color: 'var(--fb-blue)',
+    fmt: v => { const s = v - 128; return s > 0 ? '+' + s : String(s); }, onChange: v => sendSwing(v - 128) });
+  document.getElementById('seq-swing').appendChild(swingKnob);
   const launchVisible = () => !document.getElementById('page-launch').classList.contains('hidden');
   trackSelHooks.push(p => {
     seqTrack = p; buildSeqChips();
@@ -3094,7 +3095,7 @@
         return;
       }
       if (pc.key === 'sx:30407c' && pc.data.length >= 2) {       // v9ax: swing read back from the unit
-        const si = document.getElementById('seq-swing-input'); if (si && document.activeElement !== si) si.value = ((pc.data[0] << 7) | pc.data[1]) - 128;
+        swingKnob.setValue((pc.data[0] << 7) | pc.data[1]);
         return;
       }
       const w = waiters.get(pc.key);

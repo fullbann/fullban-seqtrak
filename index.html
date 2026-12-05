@@ -311,6 +311,7 @@ html, body {
 #seq-rec { color: var(--fb-red); }
 #seq-rec:active, #seq-rec.active { background: var(--fb-red); border-color: var(--fb-red); color: #fff; }
 .seq-bpm { display: flex; align-items: center; gap: 5px; margin-left: auto; }
+.seq-swing { display: flex; align-items: center; margin-left: 6px; }
 .seq-bpm label { font-size: 9px; font-weight: 700; letter-spacing: 1px; color: var(--fb-text-dim); }
 .seq-bpm input {
   width: 54px; padding: 5px 6px; background: var(--fb-panel); border: 1px solid var(--fb-border);
@@ -1378,8 +1379,7 @@ button { touch-action: manipulation; }
             <label>BPM</label>
             <input type="number" id="seq-bpm-input" min="20" max="300" value="130">
             <button class="edit-btn" id="seq-bpm-tap" title="Tap in time to set the tempo">TAP</button>
-            <label for="seq-swing-input" title="Swing: -58 to +58 ticks on the even steps (like SWING on the unit). Double-tap = 0">SWING</label>
-            <input type="number" id="seq-swing-input" min="-58" max="58" value="0" title="Swing: -58 to +58 ticks on the even steps. Double-tap = 0">
+            <span id="seq-swing" class="seq-swing" title="Swing: -58 to +58 ticks on the even steps (like SWING on the unit). Drag up/down; double-tap = 0"></span>
           </div>
         </div>
         <div class="track-chips" id="seq-track-chips"></div>
@@ -5234,9 +5234,10 @@ const MIDIManager = (() => {
     MIDIManager.send(SEQTRAK.buildParamData([0x30, 0x40, 0x7C], [(raw >> 7) & 0x7F, raw & 0x7F]));
     return v;
   }
-  const swingIn = document.getElementById('seq-swing-input');
-  swingIn.addEventListener('change', e => { e.target.value = sendSwing(parseInt(e.target.value)); });
-  swingIn.addEventListener('dblclick', e => { e.target.value = sendSwing(0); });
+  // v9ay: as a knob (bipolar, centre 0); the knob holds the raw 70..186 value
+  const swingKnob = Knob.create({ min: 70, max: 186, def: 128, bipolar: true, centre: 128, size: 'sm', label: 'SWING', color: 'var(--fb-blue)',
+    fmt: v => { const s = v - 128; return s > 0 ? '+' + s : String(s); }, onChange: v => sendSwing(v - 128) });
+  document.getElementById('seq-swing').appendChild(swingKnob);
   const launchVisible = () => !document.getElementById('page-launch').classList.contains('hidden');
   trackSelHooks.push(p => {
     seqTrack = p; buildSeqChips();
@@ -6076,7 +6077,7 @@ const MIDIManager = (() => {
         return;
       }
       if (pc.key === 'sx:30407c' && pc.data.length >= 2) {       // v9ax: swing read back from the unit
-        const si = document.getElementById('seq-swing-input'); if (si && document.activeElement !== si) si.value = ((pc.data[0] << 7) | pc.data[1]) - 128;
+        swingKnob.setValue((pc.data[0] << 7) | pc.data[1]);
         return;
       }
       const w = waiters.get(pc.key);
@@ -6392,7 +6393,7 @@ const MIDIManager = (() => {
   foot.textContent = 'Changes go to the unit as you make them and stay there. Greyed rows have not been read from the unit yet. USB / Bluetooth on-off, USB role and Wi-Fi are left out so this app cannot cut itself off.';
   page.appendChild(foot);
   const credit = document.createElement('p'); credit.className = 'fb-credit';
-  credit.innerHTML = '<span class="fb-ver">v9ax</span> \u00b7 Made by <b class="c-fb">Fullban</b> \u00b7 built with <b class="c-cl">Claude</b>';
+  credit.innerHTML = '<span class="fb-ver">v9ay</span> \u00b7 Made by <b class="c-fb">Fullban</b> \u00b7 built with <b class="c-cl">Claude</b>';
   page.appendChild(credit);
 
   // ---- read: paced Parameter Requests ----

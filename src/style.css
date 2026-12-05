@@ -300,6 +300,7 @@ html, body {
 #seq-rec { color: var(--fb-red); }
 #seq-rec:active, #seq-rec.active { background: var(--fb-red); border-color: var(--fb-red); color: #fff; }
 .seq-bpm { display: flex; align-items: center; gap: 5px; margin-left: auto; }
+.seq-swing { display: flex; align-items: center; margin-left: 6px; }
 .seq-bpm label { font-size: 9px; font-weight: 700; letter-spacing: 1px; color: var(--fb-text-dim); }
 .seq-bpm input {
   width: 54px; padding: 5px 6px; background: var(--fb-panel); border: 1px solid var(--fb-border);
