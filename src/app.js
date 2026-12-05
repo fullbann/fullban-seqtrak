@@ -2245,6 +2245,16 @@
     const bpm = Math.max(5, Math.min(300, parseInt(e.target.value) || 120));
     MIDIManager.send(SEQTRAK.buildParamData([0x30, 0x40, 0x76], [(bpm >> 7) & 0x7F, bpm & 0x7F]));   // 02-sysex-format example
   });
+  // v9ax: SWING = project swing 30 40 7C, 2 bytes (14-bit), centred on 128: -58..+58 is sent as 70..186 (seqtrak-docs, verified on hardware)
+  function sendSwing(v) {
+    v = Math.max(-58, Math.min(58, Math.round(v) || 0));
+    const raw = v + 128;
+    MIDIManager.send(SEQTRAK.buildParamData([0x30, 0x40, 0x7C], [(raw >> 7) & 0x7F, raw & 0x7F]));
+    return v;
+  }
+  const swingIn = document.getElementById('seq-swing-input');
+  swingIn.addEventListener('change', e => { e.target.value = sendSwing(parseInt(e.target.value)); });
+  swingIn.addEventListener('dblclick', e => { e.target.value = sendSwing(0); });
   const launchVisible = () => !document.getElementById('page-launch').classList.contains('hidden');
   trackSelHooks.push(p => {
     seqTrack = p; buildSeqChips();
@@ -2606,6 +2616,7 @@
     renderTrackSel();
     if (!MIDIManager.isConnected()) { renderSeq(); return; }
     MIDIManager.send(SEQTRAK.buildRequest([0x30, 0x40, 0x76]));
+    MIDIManager.send(SEQTRAK.buildRequest([0x30, 0x40, 0x7C]));       // v9ax: swing
     loadTrack();
   });
   async function readPatterns() { for (let p = 0; p < 11; p++) await confirmPattern(p); }
@@ -3082,6 +3093,10 @@
         const bi = document.getElementById('seq-bpm-input'); if (bi) bi.value = bpm;
         return;
       }
+      if (pc.key === 'sx:30407c' && pc.data.length >= 2) {       // v9ax: swing read back from the unit
+        const si = document.getElementById('seq-swing-input'); if (si && document.activeElement !== si) si.value = ((pc.data[0] << 7) | pc.data[1]) - 128;
+        return;
+      }
       const w = waiters.get(pc.key);
       if (w && w.length) { w.shift()(pc.data); }
       else if (pc.addr[0] === 0x01 && (pc.addr[1] & 0xF0) === 0x10 && pc.addr[2] === 0x35) setSoundName(pc.addr[1] & 0x0F, SEQTRAK.decodeName(pc.data));
@@ -3168,6 +3183,7 @@
     SEQTRAK.TRACKS.forEach((t, p) => defs.push(SEQTRAK.P.volume(p), SEQTRAK.P.pan(p)));
     requestDefs(defs.concat(defsIn(sndGrid), defsIn(document.getElementById('page-dx'))));
     MIDIManager.send(SEQTRAK.buildRequest([0x30, 0x40, 0x76]));
+    MIDIManager.send(SEQTRAK.buildRequest([0x30, 0x40, 0x7C]));       // v9ax: swing
     SEQTRAK.TRACKS.forEach((t, p) => MIDIManager.send(SEQTRAK.buildRequest([0x30, 0x50 | p, 0x29])));   // v9aw: read each track's mute
     (async () => { await readTypes(); for (let p = 0; p < 11; p++) { await readSoundNo(p); await fetchName(p); paintEdited(p); } await readPatterns(); if (launchVisible()) loadTrack(); })();
   }
