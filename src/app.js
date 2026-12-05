@@ -401,6 +401,7 @@
   let selTrack = 7;
   let soloTrack = -1;
 
+  const volFaders = [], panKnobs = [];               // v9aw: kept so a drag on a clip can move them
   SEQTRAK.TRACKS.forEach((tk, p) => {
     const s = document.createElement('div');
     s.className = 'strip' + (p === selTrack ? ' sel' : '');
@@ -408,11 +409,13 @@
     s.style.setProperty('--kc', tk.color);
     s.innerHTML = `<button class="strip-name">${trackShort(p)}</button><div class="strip-snd" title=""></div>`;
     const pan = pk(SEQTRAK.P.pan(p), tk.color, { size: 'sm', label: 'PAN' });
+    panKnobs[p] = pan;
     pan.classList.add('strip-pan');                    // v9p: small pan knob with its value beside it -> taller fader
     const panRow = document.createElement('div'); panRow.className = 'strip-panrow';
     panRow.appendChild(pan); s.appendChild(panRow);
     const volDef = SEQTRAK.P.volume(p);
     const fader = reg(volDef, Fader(volDef, tk.color, v => sendDef(volDef, v)));
+    volFaders[p] = fader;
     const readout = document.createElement('div');
     readout.className = 'strip-val';
     fader.onDraw = v => { readout.textContent = v; };
@@ -422,7 +425,7 @@
     btns.className = 'strip-btns';
     const mute = document.createElement('button'); mute.className = 'strip-m'; mute.textContent = 'M';
     const solo = document.createElement('button'); solo.className = 'strip-s'; solo.textContent = 'S';
-    mute.addEventListener('click', e => { e.stopPropagation(); mute.classList.toggle('on'); MIDIManager.sendCC(p, 23, mute.classList.contains('on') ? 127 : 0); });
+    mute.addEventListener('click', e => { e.stopPropagation(); setMute(p, !muted[p]); });   // v9aw: one mute path, so the clip grid greys too
     solo.addEventListener('click', e => {
       e.stopPropagation();
       soloTrack = soloTrack === p ? -1 : p;
@@ -801,6 +804,7 @@
     soundNames[p] = name;
     document.querySelectorAll(`.track-chip[data-track="${p}"]`).forEach(c => { c.title = name; const sm = c.querySelector('small'); if (sm) sm.textContent = name; });
     const ln = document.querySelector(`.lg-track[data-track="${p}"] small`); if (ln) ln.textContent = name || '—';
+    const hd = document.querySelectorAll('#launch-grid .cg-head > div')[p]; if (hd) { const sm = hd.querySelector('small'); if (sm) sm.textContent = name || ''; hd.title = name || ''; }
     if (typeof seqBody !== 'undefined') { const pr = seqBody.querySelector('.pad-row'); if (pr && pr.querySelector('.pad.drum')) pr.replaceWith(padRow()); const mn = seqBody.querySelector(`.mt-row[data-track="${p}"] .mt-name small`); if (mn) mn.textContent = name; }
     const s = stripsEl.querySelector(`.strip[data-track="${p}"] .strip-snd`);
     if (s) { s.textContent = name; s.title = name; }
@@ -1741,6 +1745,18 @@
   // ======================= PIANO ROLL (MPC style) =======================
   const pr = { tool: 'draw', grid: 120, len: 120, lowest: 48, rows: 36, snap: true, sel: new Set(), vel: 100, clip: null, pending: null, selBox: null, zx: 1 };
   window.addEventListener('keydown', e => { if (e.key === 'Escape' && pr.pending) { pr.pending = null; renderSeq(); } });
+  // v9aw: SPACE = play / stop while the sequencer page is open (from swazi-71)
+  window.addEventListener('keydown', e => {
+    if (e.code !== 'Space' || e.repeat || e.target.closest?.('input, textarea, select, [contenteditable]') || !launchVisible()) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (e.target instanceof HTMLElement) e.target.blur();
+    if (playing) document.getElementById('clip-stopall')?.click();
+    else { MIDIManager.send(new Uint8Array([0xFA])); playStep = 0; clkCount = 0; setPlaying(true); }
+  }, true);
+  window.addEventListener('keyup', e => {
+    if (e.code !== 'Space' || e.target.closest?.('input, textarea, select, [contenteditable]') || !launchVisible()) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+  }, true);
   const PR_HINT = 'LEFT-click adds a note (drag moves it). RIGHT-click deletes a note. MIDDLE-drag highlights notes; right-click the highlight for DELETE / COPY / PASTE / MOVE. TOUCH: a long-press does what right/middle-click does (on a note = delete; on empty then drag = highlight; on the highlight = menu).';
   function inScale(n) { const sc = SCALES[cs.scale] || SCALES.Major; return sc.includes(((n - cs.key) % 12 + 12) % 12); }
   function snapPitch(n) { if (!pr.snap) return n; for (let d = 0; d < 12; d++) { if (inScale(n - d)) return n - d; if (inScale(n + d)) return n + d; } return n; }
@@ -2254,6 +2270,8 @@
   }
   function showMute(p, on) {                         // v9o: also used when a mute arrives from outside (e.g. a Launchkey)
     muted[p] = on;
+    document.querySelectorAll(`#launch-grid .lr-clip[data-track="${p}"]`).forEach(el => el.classList.toggle('muted-col', on));
+    const hd = document.querySelectorAll('#launch-grid .cg-head > div')[p]; if (hd) hd.classList.toggle('muted-col', on);
     const sm = stripsEl.querySelector(`.strip[data-track="${p}"] .strip-m`); if (sm) sm.classList.toggle('on', on);
     document.querySelectorAll(`.lr-m[data-track="${p}"]`).forEach(lm => lm.classList.toggle('on', on));
   }
@@ -2290,14 +2308,20 @@
   function playIfStopped() { if (playing) return; setTimeout(() => { if (playing) return; MIDIManager.send(new Uint8Array([0xFA])); playStep = 0; clkCount = 0; setPlaying(true); }, 80); }
   function renderClips() {
     launchGrid.innerHTML = '';
+    const hd = document.createElement('div'); hd.className = 'cg-head';          // v9aw: track heads, shown in full screen
+    SEQTRAK.TRACKS.forEach((tk, p) => { const h = document.createElement('div'); h.innerHTML = `<b>${trackShort(p)}</b><small>${soundNames[p] || ''}</small>`; h.title = soundNames[p] || ''; h.style.setProperty('--kc', tk.color); if (muted[p]) h.classList.add('muted-col'); hd.appendChild(h); });
+    const hpad = document.createElement('div'); hpad.className = 'cg-head-pad'; hd.appendChild(hpad);
+    launchGrid.appendChild(hd);
     for (let n = 0; n < 6; n++) {
       const r = document.createElement('div'); r.className = 'cg-row';
       SEQTRAK.TRACKS.forEach((tk, p) => {
         const c = document.createElement('button');
         c.className = 'lr-clip' + (patSel[p] === n ? ' on' : '') + (clipHas[p][n] === true ? ' has' : clipHas[p][n] === false ? ' empty' : '');
-        c.dataset.track = p; c.dataset.pat = n; c.style.setProperty('--kc', tk.color);
+        c.dataset.track = p; c.dataset.pat = n; c.style.setProperty('--kc', tk.color); if (muted[p]) c.classList.add('muted-col');
         c.innerHTML = `<span>${n + 1}</span>`;
-        c.onclick = () => { if (c._held) { c._held = false; return; } launchClip(p, n); if (dblTap(c)) { if (clipHas[p][n] !== true) { madeClips.add(p + ':' + n); saveMade(); clipHas[p][n] = true; paintHas(); } else playIfStopped(); } };   // v9al: double-tap on an empty clip only creates it
+        clipDrag(c, p);
+        c.addEventListener('auxclick', e => { if (e.button !== 1) return; e.preventDefault(); setMute(p, !muted[p]); });   // v9aw: middle-click = mute (PC)
+        c.onclick = () => { if (c._drag) { c._drag = false; return; } if (c._held) { c._held = false; return; } launchClip(p, n); if (dblTap(c)) { if (clipHas[p][n] !== true) { madeClips.add(p + ':' + n); saveMade(); clipHas[p][n] = true; paintHas(); } else playIfStopped(); } };   // v9al: double-tap on an empty clip only creates it
         holdMenu(c, p, n);
         r.appendChild(c);
       });
@@ -2308,11 +2332,12 @@
       launchGrid.appendChild(r);
     }
     const sr = document.createElement('div'); sr.className = 'cg-scan';
-    sr.innerHTML = '<button class="cg-scan-btn" id="clip-stopall" style="background:#c03030;color:#fff">&#9632; STOP ALL</button> <button class="cg-scan-btn" id="clip-scan">SCAN CLIPS</button> <button class="cg-scan-btn" id="clip-clearmade" title="Forget the clips you made with NEW">CLEAR MADE</button><span id="clip-scan-msg"></span>';
+    sr.innerHTML = '<button class="cg-scan-btn" id="clip-stopall" style="background:#c03030;color:#fff">&#9632; STOP ALL</button> <button class="cg-scan-btn" id="clip-scan">SCAN CLIPS</button> <button class="cg-scan-btn" id="clip-clearmade" title="Forget the clips you made with NEW">CLEAR MADE</button><span id="clip-scan-msg"></span><button class="cg-scan-btn cg-full" id="clip-fullscreen" title="Full-screen launcher">' + (launchGrid.classList.contains('cg-maximised') ? '&#x2715;' : '&#x26F6;') + '</button>';
     launchGrid.appendChild(sr);
     document.getElementById('clip-stopall').onclick = () => { MIDIManager.send(new Uint8Array([0xFC])); setPlaying(false); const m = document.getElementById('clip-scan-msg'); if (m) m.textContent = ' Stopped.'; };
     document.getElementById('clip-clearmade').onclick = () => { madeClips.clear(); saveMade(); for (let p = 0; p < 11; p++) for (let n = 0; n < 6; n++) if (clipHas[p][n] === true) clipHas[p][n] = null; renderClips(); const m = document.getElementById('clip-scan-msg'); if (m) m.textContent = ' Cleared - press SCAN CLIPS to re-read.'; };
     sr.querySelector('#clip-scan').onclick = () => scanClips();
+    sr.querySelector('#clip-fullscreen').onclick = () => { const on = launchGrid.classList.toggle('cg-maximised'); sr.querySelector('#clip-fullscreen').innerHTML = on ? '&#x2715;' : '&#x26F6;'; };
     paintScanMsg();
     if (!scanAuto && MIDIManager.isConnected()) { scanAuto = true; setTimeout(() => { if (!playing && !busy) scanClips(); }, 6000); }
   }
@@ -2334,9 +2359,31 @@
   }
   function holdMenu(c, p, n) {
     let t = null;
-    c.addEventListener('pointerdown', e => { if (e.button) return; c._held = false; t = setTimeout(() => { c._held = true; openClipMenu(c, p, n); }, 480); });
+    c.addEventListener('pointerdown', e => { if (e.button) return; c._held = false; t = setTimeout(() => { if (c._drag) return; c._held = true; openClipMenu(c, p, n); }, 480); });
     ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => c.addEventListener(ev, () => clearTimeout(t)));
     c.addEventListener('contextmenu', e => { e.preventDefault(); clearTimeout(t); openClipMenu(c, p, n); });
+  }
+  // v9aw: drag on a clip = that track's volume (up/down) or pan (left/right) - from swazi-71. A tap, double-tap and hold work as before.
+  function clipDrag(c, p) {
+    c.addEventListener('pointerdown', e => {
+      if (e.button !== 0) return;
+      c._drag = false;
+      const f = volFaders[p], d = SEQTRAK.P.volume(p), pd = SEQTRAK.P.pan(p), k = panKnobs[p];
+      if (!f || !k) return;
+      const sx = e.clientX, sy = e.clientY, sv = f.getValue(), sp = k.getValue();
+      let axis = null, captured = false;
+      const mv = ev => {
+        const dx = ev.clientX - sx, dy = sy - ev.clientY;
+        if (!c._drag && Math.max(Math.abs(dx), Math.abs(dy)) < 8) return;
+        if (!axis) axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+        if (!captured) { captured = true; try { c.setPointerCapture(ev.pointerId); } catch (x) {} }
+        c._drag = true;
+        if (axis === 'y') { f.setValue(sv + dy / 150 * ((d.max ?? 127) - (d.min ?? 0))); sendDef(d, f.getValue()); }
+        else { k.setValue(sp + dx / 150 * ((pd.max ?? 127) - (pd.min ?? 0))); sendDef(pd, k.getValue()); }
+      };
+      const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up); };
+      window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
+    });
   }
   const kindOf = p => isDrumPart(p) ? 'drum' : 'notes';
   function clipMsg(t) { scanMsg = t; paintScanMsg(); }
@@ -2403,6 +2450,34 @@
   const madeClips = new Set(); try { JSON.parse(localStorage.getItem('fbMadeClips') || '[]').forEach(k => madeClips.add(k)); } catch (e) {}
   madeClips.forEach(k => { const [mp, mn] = k.split(':').map(Number); if (clipHas[mp] && mn < 6) clipHas[mp][mn] = true; });
   const saveMade = () => { try { localStorage.setItem('fbMadeClips', JSON.stringify([...madeClips])); } catch (e) {} };
+  // v9aw: project name in the top bar; double-tap it to rename the project on the unit (code from swazi-71; never renames by itself)
+  let curProject = null;
+  function resetForProject() {
+    for (let p = 0; p < 11; p++) for (let n = 0; n < 6; n++) clipHas[p][n] = null;
+    madeClips.clear(); saveMade();
+    patSel.fill(0); renderClips(); paintHas();
+    requestDefs(SEQTRAK.TRACKS.flatMap((tk, p) => [SEQTRAK.P.volume(p), SEQTRAK.P.pan(p)]));
+    (async () => { for (let p = 0; p < 11; p++) { await readSoundNo(p); await fetchName(p); paintEdited(p); } })();
+    scanAuto = false; setTimeout(() => { if (!playing && !busy) scanClips(); }, 600);
+  }
+  function renameProjectSlot(slot, name) {
+    const text = String(name).replace(/[^\x20-\x7E]/g, '').slice(0, 77);
+    const chars = []; for (let i = 0; i < 77; i++) chars.push(i < text.length ? text.charCodeAt(i) : 0);
+    const packed = [];
+    for (let g = 0; g < 11; g++) { let msb = 0; const grp = []; for (let i = 0; i < 7; i++) { const ch = chars[g * 7 + i]; msb |= ((ch >> 7) & 1) << i; grp.push(ch & 0x7F); } packed.push(msb, ...grp); }
+    const body = [0x0C, 0x10, 0x00, 0x04, 0x00, (slot - 1) & 7, ...packed, ...new Array(12).fill(0)];
+    const cs = (128 - (body.reduce((a, b) => a + b, 0) % 128)) % 128;
+    return MIDIManager.send([0xF0, 0x43, 0x00, 0x7F, 0x1C, 0x00, 0x6A, ...body, cs, 0xF7]);
+  }
+  document.getElementById('project-name')?.addEventListener('dblclick', () => {
+    if (curProject === null || !MIDIManager.isConnected()) { alert('Connect the SEQTRAK first.'); return; }
+    const cur = document.getElementById('project-name').textContent;
+    const name = prompt('Rename project ' + (curProject + 1) + ' on the SEQTRAK:', cur);
+    if (name === null || !name.trim()) return;
+    renameProjectSlot(curProject + 1, name.trim());
+    document.getElementById('project-name').textContent = name.trim().slice(0, 77);
+    setTimeout(() => MIDIManager.send(SEQTRAK.buildRequest([0x01, 0x10, 0x16])), 1500);
+  });
   function setHas(p, n, v) { clipHas[p][n] = (v || madeClips.has(p + ':' + n)) ? true : v; }
   let scanning = false, scanAuto = false, scanMsg = '';
   function paintScanMsg() { const m = document.getElementById('clip-scan-msg'); if (m) m.textContent = scanMsg; }
@@ -3034,6 +3109,12 @@
         const on = !!pc.data[0];
         if (on !== playing) { if (on && playStep < 0) { playStep = 0; clkCount = 0; } setPlaying(on); }
       }
+      if (pc.key === 'sx:011015' && pc.data.length) {                       // v9aw: current project - another one was loaded on the unit
+        const pj = pc.data[0] & 7;
+        if (pj !== curProject) { const first = curProject === null; curProject = pj; if (!first) resetForProject(); MIDIManager.send(SEQTRAK.buildRequest([0x01, 0x10, 0x16])); }
+      }
+      if (pc.key === 'sx:011016' && pc.data.length) { const pn = document.getElementById('project-name'); if (pn) pn.textContent = SEQTRAK.decodeName(pc.data); }
+      if (pc.addr[0] === 0x30 && pc.addr[2] === 0x29 && pc.addr[1] >= 0x50 && pc.addr[1] < 0x50 + 11 && pc.data.length) showMute(pc.addr[1] - 0x50, pc.data[0] >= 0x40);   // v9aw: mute set on the unit
       if (pc.key === 'sx:011027' && pc.data.length) { if (pc.data[0] !== selTrack) selectTrack(pc.data[0], true); }      // track picked on the unit
       else if (pc.key === 'sx:011007' && pc.data.length) setPlug(pc.data[0]);                                            // headphones / line lead in or out
       else if (pc.key === 'sx:30407e' && pc.data.length && (pc.data[0] & 7) !== proj.scale) { proj.scale = pc.data[0] & 7; delete scaleSets[proj.scale]; if (seqMode === 'chord') renderSeq(); }
@@ -3082,9 +3163,12 @@
     MIDIManager.send(SEQTRAK.buildRequest(SEQTRAK.HP_PLUG));
     MIDIManager.send(SEQTRAK.buildRequest(SEQTRAK.CURRENT_PART));
     MIDIManager.send(SEQTRAK.buildRequest([0x01, 0x10, 0x20]));
+    MIDIManager.send(SEQTRAK.buildRequest([0x01, 0x10, 0x15]));      // v9aw: current project + its name
+    MIDIManager.send(SEQTRAK.buildRequest([0x01, 0x10, 0x16]));
     SEQTRAK.TRACKS.forEach((t, p) => defs.push(SEQTRAK.P.volume(p), SEQTRAK.P.pan(p)));
     requestDefs(defs.concat(defsIn(sndGrid), defsIn(document.getElementById('page-dx'))));
     MIDIManager.send(SEQTRAK.buildRequest([0x30, 0x40, 0x76]));
+    SEQTRAK.TRACKS.forEach((t, p) => MIDIManager.send(SEQTRAK.buildRequest([0x30, 0x50 | p, 0x29])));   // v9aw: read each track's mute
     (async () => { await readTypes(); for (let p = 0; p < 11; p++) { await readSoundNo(p); await fetchName(p); paintEdited(p); } await readPatterns(); if (launchVisible()) loadTrack(); })();
   }
 
@@ -3106,9 +3190,10 @@
       midiStatusText.textContent = 'Looking for SEQTRAK over Bluetooth...';
       try {
         const name = await MIDIManager.connectBLE();
-        midiStatusText.textContent = 'Connected to ' + name + ' over Bluetooth!';
-        midiStatusText.style.color = '#40c060';
-        updateMidiStatus(true, name);
+        const live = MIDIManager.isConnected();      // v9aw: the link can drop while connecting (fix from swazi-71)
+        midiStatusText.textContent = live ? 'Connected to ' + name + ' over Bluetooth!' : 'Bluetooth link dropped during connect';
+        midiStatusText.style.color = live ? '#40c060' : '#e04040';
+        updateMidiStatus(live, name);
       } catch (e) {
         midiStatusText.textContent = 'Bluetooth: ' + e.message;
         midiStatusText.style.color = '#e04040';
@@ -3122,6 +3207,7 @@
     if (st === 'connected') { updateMidiStatus(true, BLEMidi.name()); setTimeout(syncAll, 600); setTimeout(btGateCheck, 2500); }
     else if (st === 'reconnecting') { midiBtn.classList.remove('connected'); midiBtn.querySelector('.midi-label').textContent = 'RECONNECTING...'; }
     else if (st === 'lost') { updateMidiStatus(false); midiBtn.querySelector('.midi-label').textContent = 'BT LOST - TAP'; }
+    else if (st === 'off') { updateMidiStatus(false); }
   };
   // standalone/https copy: try the SEQTRAK used last time without asking
   if (location.protocol === 'https:') MIDIManager.autoBLE().then(n => { if (n) updateMidiStatus(true, n); });

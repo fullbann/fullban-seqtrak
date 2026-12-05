@@ -46,7 +46,7 @@ html, body {
 
 /* ---- Top bar ---- */
 #topbar {
-  display: flex; align-items: center; justify-content: space-between;
+  position: relative; display: flex; align-items: center; justify-content: space-between;
   padding: 6px 12px;
   background: var(--fb-surface);
   border-bottom: 1px solid var(--fb-border);
@@ -55,6 +55,8 @@ html, body {
 .topbar-left { display: flex; align-items: baseline; gap: 8px; }
 .logo { font-size: 16px; font-weight: 800; letter-spacing: 3px; color: var(--fb-blue); }
 .product { font-size: 11px; font-weight: 600; letter-spacing: 2px; color: var(--fb-text-dim); }
+/* v9aw: project name in the top bar (idea + code from swazi-71) - double-tap to rename */
+.project-name { position: absolute; left: 50%; transform: translateX(-50%); max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 700; letter-spacing: 1px; color: var(--fb-text); cursor: pointer; }
 
 .midi-status {
   display: flex; align-items: center; gap: 6px;
@@ -924,7 +926,7 @@ button { touch-action: manipulation; }
 .lr-name small { font-size: 9px; color: #8fa2b6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lr-head .lr-name { background: transparent; border: none; font-size: 9px; font-weight: 900; letter-spacing: 1.5px; color: #6f7f92; }
 .lr-scene { background: #111a26; border: 1px solid #2d8cf0; color: #9fd0ff; font-size: 10px; font-weight: 900; letter-spacing: 1px; padding: 9px 4px; border-radius: 6px; cursor: pointer; }
-.lr-clip { min-height: 48px; border-radius: 7px; border: 1px solid color-mix(in srgb, var(--kc) 35%, #1e2a38); background: linear-gradient(180deg, #141c27, #0c1118); color: #6f7f92; font-weight: 900; cursor: pointer; position: relative; }
+.lr-clip { min-height: 48px; border-radius: 7px; border: 1px solid color-mix(in srgb, var(--kc) 35%, #1e2a38); background: linear-gradient(180deg, #141c27, #0c1118); color: #6f7f92; font-weight: 900; cursor: pointer; position: relative; touch-action: none; }
 .lr-clip.on { background: linear-gradient(180deg, var(--kc), color-mix(in srgb, var(--kc) 60%, #000)); color: #001; border-color: var(--kc); box-shadow: 0 0 14px color-mix(in srgb, var(--kc) 55%, transparent); }
 .lr-clip.on::after { content: '▶'; position: absolute; right: 6px; top: 4px; font-size: 9px; color: #001; }
 .lr-clip.queued { animation: fbblink .5s infinite; border-color: #fff; }
@@ -1072,6 +1074,14 @@ button { touch-action: manipulation; }
 .cg-row > * { flex: 1 1 0; min-width: 0; }
 .cg-row .lr-clip { min-height: 0; font-size: 10px; height: 100%; }
 .cg-row .lr-clip.on::after { display: none; }
+/* v9aw: track heads over the grid (full screen only) + muted columns greyed (from swazi-71) */
+.lr-clip.muted-col, .cg-head > div.muted-col { opacity: .35; filter: grayscale(1); }
+.cg-head { display: none; gap: 4px; }
+.clip-grid.cg-maximised .cg-head { display: flex; }
+.cg-head > div { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; font-size: 9px; color: #c9d3de; text-align: center; padding: 3px 0; border-top: 3px solid var(--kc); border-radius: 7px 7px 0 0; overflow: hidden; }
+.cg-head > div b { font-weight: 800; letter-spacing: .6px; white-space: nowrap; }
+.cg-head > div small { font-size: 8px; color: #6f7f92; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cg-head > .cg-head-pad { border: none; background: none; margin-left: 4px; }
 .cg-row .lg-scene { margin-left: 4px; font-size: 9px; padding: 0; white-space: nowrap; }
 .cg-row .lg-scene b { font-size: 11px; }
 .fb-fader { min-height: 70px; }
@@ -1161,6 +1171,8 @@ button { touch-action: manipulation; }
 .lr-clip.empty { background: #0a0d12; border-color: #151c26; color: transparent; box-shadow: none; }
 .lr-clip.empty.on { border-color: var(--kc); color: #6f7f92; }
 .cg-scan { display: flex; align-items: center; gap: 10px; padding-top: 2px; }
+.cg-scan .cg-full { margin-left: auto; }
+.clip-grid.cg-maximised { position: fixed; inset: 0; z-index: 1000; background: #05080d; padding: 12px; border-radius: 0; }
 .cg-scan-btn { border-radius: 7px; border: 1px solid #2d8cf0; background: #111a26; color: #9fd0ff; font-size: 10px; font-weight: 900; letter-spacing: .08em; padding: 5px 10px; cursor: pointer; }
 #clip-scan-msg { font-size: 11px; color: #8fa3b8; }
 

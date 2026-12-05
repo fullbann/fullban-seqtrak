@@ -17,7 +17,8 @@ The SEQTRAK has a setting (Bluetooth SysEx) that decides whether it sends anythi
 
 ## What it does
 - Mixer, sound editing, DX editor, FX and M-One pages that follow the unit.
-- Clip launcher: tap a clip to launch it (picks that track too), double-tap a filled clip to launch and play, double-tap an empty clip to create it. Press-and-hold a clip for Piano roll / Step / Copy / Paste / New / Retro / Delete. **STOP ALL** and scene buttons under the grid.
+- Clip launcher: tap a clip to launch it (picks that track too), double-tap a filled clip to launch and play, double-tap an empty clip to create it. Press-and-hold a clip for Piano roll / Step / Copy / Paste / New / Retro / Delete. **STOP ALL** and scene buttons under the grid. Drag up/down on a clip = that track's volume, left/right = pan. The ⛶ button makes the launcher full screen (with track names). Middle-click a clip (PC) = mute. **Space** plays/stops on the Sequencer page.
+- The project's name shows in the top bar; double-tap it to rename the project on the SEQTRAK.
 - Piano roll with touch: draw, select (drag a box), drag the highlight to move, copy/paste, pinch to zoom, two fingers to pan.
 - **Retrospective record** (Settings, off by default): keeps the last 8 bars you play on the unit; *Retro* in a clip's menu writes them into that clip and sets its length to the bars played.
 - **Sounds without M1:** on **MAIN MIX**, tap a track's name to open its sound panel and pick from Yamaha's built-in (AWM2) sounds. When you turn a track into a synth track the app asks "AWM2 or M1?" - choose AWM2 if you don't have the M1 sounds. Everyone can do this.
@@ -38,6 +39,8 @@ The page updates itself. If something looks old, refresh twice. The version is s
 Open an [Issue](https://github.com/fullbann/fullban-seqtrak/issues) and include: the app version, which unit/firmware, Bluetooth or USB, and what you pressed. **Settings → MIDI log** (turn on, repeat the problem, screenshot) helps a lot.
 
 ## Credits
+v9aw: project name, full-screen launcher, clip drag, Space play/stop, mute follow and a Bluetooth status fix - ideas and code from [swazi-71](https://github.com/swazi-71) (thanks!).
+
 Parameter addresses come from the community protocol docs: [jaeggerr/seqtrak-docs](https://github.com/jaeggerr/seqtrak-docs).
 
 Made by **Fullban** · built with **Claude**. Not affiliated with Yamaha; SEQTRAK is a Yamaha trademark.

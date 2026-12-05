@@ -295,7 +295,7 @@ const MIDIManager = (() => {
   }
 
   function isConnected() {
-    if (bleOn) return true;
+    if (bleOn) return BLEMidi.isConnected();
     if (bridgeMode) return bridgeConnected;
     return selectedOutput !== null;
   }
